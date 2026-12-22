@@ -116,7 +116,7 @@ def _generate(llm, source: Path, target: Path, heat: float, load_seconds: float,
         prompts.append({"prompt_token_ids": ids})
         kept.append(len(ids) <= args.max_prompt)
     sampling = SamplingParams(
-        n=args.n,
+        n=args.n if heat > 0 else 1,  # greedy answers are all the same; repeated below
         temperature=heat,
         top_p=args.top_p,
         max_tokens=args.max_tokens,
@@ -135,7 +135,9 @@ def _generate(llm, source: Path, target: Path, heat: float, load_seconds: float,
             completions = next(outputs).outputs if keep else []
             tokens += sum(len(c.token_ids) for c in completions)
             truncated += sum(c.finish_reason == "length" for c in completions)
-            texts = [c.text for c in completions] or [""] * args.n
+            texts = [c.text for c in completions] or [""]
+            if len(texts) == 1:
+                texts *= args.n
             f.write(json.dumps({"id": problem["id"], "texts": texts}, ensure_ascii=False) + "\n")
     stats = {
         "args": {k: str(v) for k, v in vars(args).items()},

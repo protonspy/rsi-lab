@@ -2,6 +2,9 @@
 
 python -m rsilab.promote --domain code --candidate ~/runs/x/round3/adapter [--base-adapter ...]
 
+Training sharpens a model much as a lower temperature does, so every model first picks its best
+temperature on dev. Without that step a worthless adapter looks like a gain of several points.
+
 This is the only module that reads a sealed set. It logs every query, prints one bit, and leaves the
 details in the audit log.
 """
@@ -21,12 +24,23 @@ EVALUATOR = [
 ]
 
 
+HEATS = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+
+
+def best_temperature(folder: Path, dev: Path, model: str, adapter: Path | None, n: int) -> float:
+    sets = {f"dev_t{heat}": dev for heat in HEATS}
+    sample(call, folder, sets, model, adapter, "--n", n, "--seed", 5, "--temperature", *HEATS)
+    means = {h: scores(folder, f"dev_t{h}")[1].mean() for h in HEATS}
+    return max(HEATS, key=means.get)
+
+
 def evaluate_model(subject: domain.Domain, model: str, adapter: Path | None, n: int) -> Path:
     """Scores one model on the domain's final sets, once; returns the folder."""
     label = "base" if adapter is None else "_".join(adapter.parts[-3:])
     folder = RUNS / "sealed" / subject.name / f"{model.split('/')[-1]}_{label}"
+    heat = best_temperature(folder, subject.dev, model, adapter, n)
     sets = {"sealed": subject.sealed, "canary": subject.canary, **subject.regression}
-    sample(call, folder, sets, model, adapter, "--n", n, "--seed", 77)
+    sample(call, folder, sets, model, adapter, "--n", n, "--seed", 77, "--temperature", heat)
     return folder
 
 

@@ -1,7 +1,8 @@
 """Batch generation with vLLM. Runs as its own process so the GPU is free when it exits.
 
 python -m rsilab.generate --problems p.jsonl --out samples.jsonl --model Qwen/... --n 8
-Several --problems with as many --out share one model load.
+Several --problems with as many --out share one model load. --temperature takes one value for all of
+them or one per pair.
 """
 
 import argparse
@@ -55,7 +56,7 @@ def main() -> None:
     parser.add_argument("--n", type=int, default=8)
     parser.add_argument("--max-tokens", type=int, default=1024)
     parser.add_argument("--max-prompt", type=int, default=2048)
-    parser.add_argument("--temperature", type=float, default=0.8)
+    parser.add_argument("--temperature", type=float, nargs="+", default=[0.8])
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--gpu-memory", type=float, default=0.80)
@@ -66,6 +67,8 @@ def main() -> None:
 
     if len(args.problems) != len(args.out):
         parser.error("give one --out per --problems")
+    if len(args.temperature) == 1:
+        args.temperature *= len(args.out)
 
     from vllm import LLM
 
@@ -80,11 +83,11 @@ def main() -> None:
         seed=args.seed,
     )
     load_seconds = time.monotonic() - start
-    for source, target in zip(args.problems, args.out, strict=True):
-        _generate(llm, source, target, load_seconds, args)
+    for source, target, heat in zip(args.problems, args.out, args.temperature, strict=True):
+        _generate(llm, source, target, heat, load_seconds, args)
 
 
-def _generate(llm, source: Path, target: Path, load_seconds: float, args) -> None:
+def _generate(llm, source: Path, target: Path, heat: float, load_seconds: float, args) -> None:
     from vllm import SamplingParams
     from vllm.lora.request import LoRARequest
 
@@ -103,7 +106,7 @@ def _generate(llm, source: Path, target: Path, load_seconds: float, args) -> Non
         kept.append(len(ids) <= args.max_prompt)
     sampling = SamplingParams(
         n=args.n,
-        temperature=args.temperature,
+        temperature=heat,
         top_p=args.top_p,
         max_tokens=args.max_tokens,
         seed=args.seed,
@@ -126,6 +129,7 @@ def _generate(llm, source: Path, target: Path, load_seconds: float, args) -> Non
             f.write(json.dumps({"id": problem["id"], "texts": texts}, ensure_ascii=False) + "\n")
     stats = {
         "args": {k: str(v) for k, v in vars(args).items()},
+        "temperature": heat,
         "problems": len(problems),
         "prompts_too_long": kept.count(False),
         "output_tokens": tokens,

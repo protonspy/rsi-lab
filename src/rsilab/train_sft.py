@@ -15,6 +15,7 @@ def main() -> None:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--model", required=True)
+    parser.add_argument("--resume-adapter", help="continue this LoRA instead of a new one")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--epochs", type=float, default=1.0)
     parser.add_argument("--max-steps", type=int, default=-1)
@@ -64,7 +65,16 @@ def main() -> None:
     lora = LoraConfig(
         r=args.rank, lora_alpha=2 * args.rank, target_modules="all-linear", task_type="CAUSAL_LM"
     )
-    trainer = SFTTrainer(model=args.model, args=config, train_dataset=data, peft_config=lora)
+    model = args.model
+    if args.resume_adapter:
+        from peft import AutoPeftModelForCausalLM
+
+        config.model_init_kwargs = None
+        model = AutoPeftModelForCausalLM.from_pretrained(
+            args.resume_adapter, dtype=torch.bfloat16, is_trainable=True
+        )
+        lora = None
+    trainer = SFTTrainer(model=model, args=config, train_dataset=data, peft_config=lora)
     start = time.monotonic()
     result = trainer.train()
     seconds = time.monotonic() - start

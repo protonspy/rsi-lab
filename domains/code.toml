@@ -1,0 +1,6 @@
+# Function-level Python. Built by: rsilab.data acecode, scripts/split_acecode.py
+train = "ace_train.jsonl"
+dev = "ace_dev.jsonl"
+sealed = "ace_sealed.jsonl"
+canary = "ace_canary.jsonl"
+regression = ["humaneval.jsonl", "mbpp.jsonl"]

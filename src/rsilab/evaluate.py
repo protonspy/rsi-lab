@@ -33,6 +33,7 @@ def score(problems: list[Problem], samples: Path, workers: int = 10) -> list[dic
             {
                 "id": row["id"],
                 "passed": [int(v.passed) for v in own],
+                "value": [round(v.value, 6) for v in own],
                 "reasons": [v.reason for v in own],
                 "tests_passed": [v.tests_passed for v in own],
             }
@@ -40,11 +41,11 @@ def score(problems: list[Problem], samples: Path, workers: int = 10) -> list[dic
     return result
 
 
-def pass_matrix(path: Path) -> tuple[list[str], np.ndarray]:
-    """Item ids and an item x sample matrix from a scores file."""
+def value_matrix(path: Path) -> tuple[list[str], np.ndarray]:
+    """Item ids and an item x sample matrix of values from a scores file."""
     with open(path, encoding="utf-8") as f:
         rows = [json.loads(line) for line in f]
-    return [r["id"] for r in rows], np.array([r["passed"] for r in rows], float)
+    return [r["id"] for r in rows], np.array([r.get("value", r["passed"]) for r in rows], float)
 
 
 def main() -> None:
@@ -61,9 +62,12 @@ def main() -> None:
             f.write(json.dumps(row) + "\n")
     passed = np.array([r["passed"] for r in rows], float)
     solved = passed.sum(1)
+    value = np.array([r["value"] for r in rows], float)
     summary = {
         "items": len(rows),
         "samples_per_item": passed.shape[1],
+        "mean_value": round(100 * value.mean(), 2),
+        "best_of_n_value": round(100 * value.max(1).mean(), 2),
         "pass_at_1": round(100 * passed.mean(), 2),
         "pass_at_n": round(100 * (solved > 0).mean(), 2),
         "solved_sometimes": int(((solved > 0) & (solved < passed.shape[1])).sum()),

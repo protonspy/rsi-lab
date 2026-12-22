@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from rsilab import sandbox
+from rsilab import judges, sandbox
 
 CHECKER_CACHE = Path.home() / "data" / "checkers"
 TESTLIB = Path.home() / "data" / "testlib.h"
@@ -28,9 +28,11 @@ _ns = {"__name__": "solution"}
 exec(compile(open("/box/solution.py", encoding="utf-8").read(), "solution.py", "exec"), _ns)
 _q = _j.loads(_raw)
 _f = getattr(_ns["Solution"](), _q["fn"]) if "Solution" in _ns else _ns[_q["fn"]]
-_lit = isinstance(_q["args"], str)
-_r = _f(*(_a.literal_eval(_q["args"]) if _lit else _q["args"]))
-_s.stdout.write("\\n" + _q["mark"] + (repr(_r) if _lit else _j.dumps(_r)))
+for _x in _q["calls"]:
+    _lit = isinstance(_x, str)
+    _r = _f(*(_a.literal_eval(_x) if _lit else _x))
+    _s.stdout.write("\\n" + _q["mark"] + (repr(_r) if _lit else _j.dumps(_r)) + "\\n")
+    _s.stdout.flush()
 """
 
 PRELUDE = (
@@ -43,10 +45,11 @@ PRELUDE = (
 
 @dataclass
 class Problem:
-    """kind: stdin, call (function call) or assert (test program).
+    """kind: stdin, call (function call), score (function graded) or assert (test program).
 
     A call test holds args and output as JSON values, or both as Python literals in strings when the
-    types matter (tuples, sets, integer keys).
+    types matter (tuples, sets, integer keys). A score test holds args and the objective `reference`
+    reached by a simple method; `checker` names the judge in rsilab.judges.
     """
 
     id: str
@@ -71,6 +74,12 @@ class Verdict:
     tests_passed: int
     tests_run: int
     reason: str
+    value: float = -1.0
+    """What the loop maximizes: 1 or 0 for pass/fail, quality against the reference for score."""
+
+    def __post_init__(self):
+        if self.value < 0:
+            object.__setattr__(self, "value", float(self.passed))
 
 
 def extract_code(text: str) -> str:
@@ -135,15 +144,8 @@ def _run_test(problem: Problem, code: str, test: dict) -> tuple[bool, str]:
         result = sandbox.run_python(code, test["input"], cpu)
         ok = result.status == "ok" and _accept_stdin(problem, test, result.stdout)
     elif problem.kind == "call":
-        mark = secrets.token_hex(16)
-        query = json.dumps({"fn": problem.fn, "args": test["args"], "mark": mark})
-        files = {"main.py": CALL_DRIVER, "solution.py": PRELUDE + code}
-        result = sandbox.run(["python3", "/box/main.py"], files, query, cpu)
-        _, found, payload = result.stdout.rpartition(mark)
-        try:
-            ok = result.status == "ok" and bool(found) and _same_result(payload, test)
-        except (ValueError, SyntaxError, RecursionError, MemoryError, TypeError):
-            ok = False
+        verdict = _run_calls(problem, code, [test])
+        return verdict.passed, verdict.reason
     elif problem.kind == "assert":
         mark = secrets.token_hex(16)
         program = f"{PRELUDE}{code}\n\n{test['code']}\nprint({mark!r})\n"
@@ -154,6 +156,51 @@ def _run_test(problem: Problem, code: str, test: dict) -> tuple[bool, str]:
     if ok:
         return True, "ok"
     return False, "wrong" if result.status == "ok" else result.status
+
+
+def _run_score(problem: Problem, code: str) -> Verdict:
+    """Mean quality over all cases. One invalid answer or crash scores the whole program zero."""
+    payloads, status = _call_all(problem, code, problem.tests)
+    judge = judges.get(problem.checker)
+    total = 0.0
+    for index, test in enumerate(problem.tests):
+        if index >= len(payloads):
+            return Verdict(False, index, index + 1, "wrong" if status == "ok" else status)
+        try:
+            answer = ast.literal_eval(payloads[index][:1_000_000])
+            objective = judge(ast.literal_eval(test["args"]), answer)
+        except Exception:  # any malformed answer is simply invalid
+            objective = None
+        if objective is None or not math.isfinite(objective):
+            return Verdict(False, index, index + 1, "invalid")
+        total += judges.quality(objective, test["reference"], problem.meta["goal"])
+    value = total / len(problem.tests)
+    return Verdict(value > 1 + 1e-9, len(problem.tests), len(problem.tests), "ok", value)
+
+
+def _call_all(problem: Problem, code: str, tests: list[dict]) -> tuple[list[str], str]:
+    """All calls in one process; returns one printed result per finished call, and the status."""
+    mark = secrets.token_hex(16)
+    query = json.dumps({"fn": problem.fn, "calls": [t["args"] for t in tests], "mark": mark})
+    files = {"main.py": CALL_DRIVER, "solution.py": PRELUDE + code}
+    result = sandbox.run(["python3", "/box/main.py"], files, query, problem.cpu_seconds)
+    return [part.split("\n")[0] for part in result.stdout.split(mark)[1:]], result.status
+
+
+def _run_calls(problem: Problem, code: str, tests: list[dict]) -> Verdict:
+    payloads, status = _call_all(problem, code, tests)
+    for index, test in enumerate(tests):
+        try:
+            ok = _same_result(payloads[index], test)
+        except IndexError:
+            return Verdict(False, index, index + 1, "wrong" if status == "ok" else status)
+        except (ValueError, SyntaxError, RecursionError, MemoryError, TypeError):
+            ok = False
+        if not ok:
+            return Verdict(False, index, index + 1, "wrong")
+    if status != "ok":
+        return Verdict(False, len(tests), len(tests), status)
+    return Verdict(True, len(tests), len(tests), "ok")
 
 
 def _same_result(payload: str, test: dict) -> bool:
@@ -172,6 +219,10 @@ def verify(problem: Problem, code: str) -> Verdict:
         raise ValueError(f"{problem.id}: problem has no tests")
     if not code:
         return Verdict(False, 0, 0, "no_code")
+    if problem.kind == "score":
+        return _run_score(problem, code)
+    if problem.kind == "call" and isinstance(problem.tests[0]["args"], str):
+        return _run_calls(problem, code, problem.tests)
     for index, test in enumerate(problem.tests):
         ok, reason = _run_test(problem, code, test)
         if not ok:

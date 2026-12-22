@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from rsilab.evaluate import pass_matrix
+from rsilab.evaluate import value_matrix
 from rsilab.stats import paired_bootstrap
 
 base, candidate = (Path.home() / "runs" / name for name in sys.argv[1:3])
@@ -16,7 +16,7 @@ for path in sorted(base.glob("*.scores.jsonl")):
     other = candidate / path.name
     if not other.exists():
         continue
-    (ids, a), (other_ids, b) = pass_matrix(path), pass_matrix(other)
+    (ids, a), (other_ids, b) = value_matrix(path), value_matrix(other)
     if ids != other_ids:
         sys.exit(f"{path.name}: the two runs cover different items")
     r = paired_bootstrap(a, b)

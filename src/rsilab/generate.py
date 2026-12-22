@@ -1,6 +1,7 @@
 """Batch generation with vLLM. Runs as its own process so the GPU is free when it exits.
 
 python -m rsilab.generate --problems p.jsonl --out samples.jsonl --model Qwen/... --n 8
+Several --problems with as many --out share one model load.
 """
 
 import argparse
@@ -16,6 +17,11 @@ INSTRUCTION = {
     ),
     "call": (
         "Solve the problem below in Python. Complete the given starter code, keeping its names. "
+        "Answer with one ```python code block.\n\n"
+    ),
+    "score": (
+        "Write a Python function for the optimization task below. It is graded by the quality of "
+        "its answers on hidden cases, so aim for the best objective you can within the time limit. "
         "Answer with one ```python code block.\n\n"
     ),
     "assert": "Complete the task below in Python. Answer with one ```python code block.\n\n",
@@ -35,10 +41,14 @@ def _without_tests(line: str) -> dict:
     return {key: row[key] for key in ("id", "kind", "prompt", "starter")}
 
 
+def _end(args) -> int | None:
+    return None if args.limit is None else args.skip + args.limit
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--problems", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--problems", type=Path, nargs="+", required=True)
+    parser.add_argument("--out", type=Path, nargs="+", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--adapter", help="LoRA adapter folder")
     parser.add_argument("--n", type=int, default=8)
@@ -49,14 +59,15 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--gpu-memory", type=float, default=0.80)
     parser.add_argument("--max-seqs", type=int, default=128)
+    parser.add_argument("--skip", type=int, default=0)
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
 
-    from vllm import LLM, SamplingParams
-    from vllm.lora.request import LoRARequest
+    if len(args.problems) != len(args.out):
+        parser.error("give one --out per --problems")
 
-    with open(args.problems, encoding="utf-8") as f:
-        problems = [_without_tests(line) for line in itertools.islice(f, args.limit)]
+    from vllm import LLM
+
     start = time.monotonic()
     llm = LLM(
         args.model,
@@ -68,6 +79,16 @@ def main() -> None:
         seed=args.seed,
     )
     load_seconds = time.monotonic() - start
+    for source, target in zip(args.problems, args.out, strict=True):
+        _generate(llm, source, target, load_seconds, args)
+
+
+def _generate(llm, source: Path, target: Path, load_seconds: float, args) -> None:
+    from vllm import SamplingParams
+    from vllm.lora.request import LoRARequest
+
+    with open(source, encoding="utf-8") as f:
+        problems = [_without_tests(line) for line in itertools.islice(f, args.skip, _end(args))]
     tokenizer = llm.get_tokenizer()
     prompts, kept = [], []
     for problem in problems:
@@ -93,8 +114,8 @@ def main() -> None:
     seconds = time.monotonic() - start
 
     tokens = truncated = 0
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with open(args.out, "w", encoding="utf-8") as f:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "w", encoding="utf-8") as f:
         for problem, keep in zip(problems, kept, strict=True):
             # A prompt that does not fit still counts: it scores zero instead of vanishing.
             completions = next(outputs).outputs if keep else []
@@ -112,7 +133,7 @@ def main() -> None:
         "generate_seconds": round(seconds, 1),
         "tokens_per_second": round(tokens / seconds, 1),
     }
-    args.out.with_suffix(".stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    target.with_suffix(".stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
     print(json.dumps(stats))
 
 

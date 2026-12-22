@@ -124,7 +124,7 @@ def run_loop(args: argparse.Namespace, run: Call = call) -> Path:
             run(
                 "train_sft", folder / "train.log", "--data", folder / "sft.jsonl", "--out", fresh,
                 "--model", args.model, "--seed", args.seed, "--epochs", args.epochs,
-                "--lr", args.lr, *start,
+                "--lr", args.lr, "--batch", args.batch, "--accumulate", 16 // args.batch, *start,
             )  # fmt: skip
         else:
             examples = json.loads((fresh / "stats.json").read_text())["examples"]
@@ -163,6 +163,7 @@ def parse() -> argparse.Namespace:
     parser.add_argument("--skip", type=int, default=0, help="training problems to leave unused")
     parser.add_argument("--epochs", type=float, default=1.0)
     parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--batch", type=int, default=4, help="per step; 16 per update in total")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--generations", type=int, default=1, help="above 1: evolutionary search")
     parser.add_argument("--extra-data", nargs="*", default=[], help="more SFT files, every round")

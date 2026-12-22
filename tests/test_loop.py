@@ -39,7 +39,7 @@ def lab(tmp_path, monkeypatch):
 def settings(**change):
     base = dict(name="t", arm="tests", rounds=2, per_round=10, per_problem=4, n=8, temperature=0.8,
                 seed=0, skip=0, epochs=1.0, lr=1e-4, model="m", domain="code",
-                extra_data=[], generations=1, chain=False, frozen_generator=False)  # fmt: skip
+                extra_data=[], generations=1, batch=4, chain=False, frozen_generator=False)  # fmt: skip
     return Namespace(**{**base, **change})
 
 

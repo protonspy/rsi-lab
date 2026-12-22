@@ -34,5 +34,8 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "B", "I", "UP", "SIM"]
 
+[tool.ruff.lint.per-file-ignores]
+"src/rsilab/tasks/*" = ["E501"]  # task statements
+
 [tool.uv]
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

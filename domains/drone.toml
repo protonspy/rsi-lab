@@ -1,0 +1,8 @@
+# Civil drone design: sizing, structures, control and flight planning, graded by the physics model.
+# Built by: scripts/build_tasks.py drone
+train = "drone_train.jsonl"
+dev = "drone_dev.jsonl"
+sealed = "drone_sealed.jsonl"
+canary = "drone_canary.jsonl"
+known = "drone_known.jsonl"
+regression = ["humaneval.jsonl", "mbpp.jsonl"]

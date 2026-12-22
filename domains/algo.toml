@@ -1,0 +1,8 @@
+# Combinatorial optimization, graded by solution quality against a greedy method.
+# Built by: scripts/build_tasks.py algo
+train = "algo_train.jsonl"
+dev = "algo_dev.jsonl"
+sealed = "algo_sealed.jsonl"
+canary = "algo_canary.jsonl"
+known = "algo_known.jsonl"
+regression = ["humaneval.jsonl", "mbpp.jsonl"]

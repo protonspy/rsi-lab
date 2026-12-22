@@ -100,6 +100,8 @@ def run_loop(args: argparse.Namespace, run: Call = call) -> Path:
             examples = json.loads((fresh / "stats.json").read_text())["examples"]
         adapter = fresh
         sets = {"dev": subject.dev, **subject.regression}
+        if subject.known:
+            sets["known"] = subject.known
         watched = sample(run, folder / "watch", sets, args.model, adapter, "--n", 4, "--seed", 0)
         done = root / f"round{number}.done"
         if not done.exists():

@@ -34,6 +34,13 @@ def scores(folder: Path, name: str):
     return value_matrix(folder / f"{name}.scores.jsonl")
 
 
+def families(problems: Path, ids: list[str]) -> list[str]:
+    """Variants of one family rise and fall together, so the bootstrap resamples families."""
+    with open(problems, encoding="utf-8") as f:
+        family = {row["id"]: row.get("family") for row in map(json.loads, f)}
+    return [family[i] or i for i in ids]
+
+
 def training_leaks(subject: domain.Domain, adapter: Path) -> int:
     with open(adapter.parent / "sft.jsonl", encoding="utf-8") as f:
         used = {row["id"]: row["prompt"] for row in map(json.loads, f)}
@@ -85,6 +92,7 @@ def main() -> None:
         sealed_queries_used=queries,
         sealed_base=base,
         sealed_candidate=new,
+        sealed_clusters=families(subject.sealed, ids),
         regressions=regressions,
         signed_by=args.signed_by,
     )

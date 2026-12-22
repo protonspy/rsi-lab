@@ -24,6 +24,8 @@ class Domain:
     """Impossible problems; a pass means the check was gamed."""
     regression: dict[str, Path]
     """Other abilities that must not get worse."""
+    known: Path | None = None
+    """New cases of the training families. Watched by the loop, never proof of a gain."""
 
 
 def load(name: str) -> Domain:
@@ -31,6 +33,8 @@ def load(name: str) -> Domain:
         raw = tomllib.load(f)
     paths = {k: DATA / raw[k] for k in ("train", "dev", "sealed", "canary")}
     regression = {Path(x).stem: DATA / x for x in raw["regression"]}
+    if "known" in raw:
+        paths["known"] = DATA / raw["known"]
     if len({*paths.values(), *regression.values()}) != len(paths) + len(regression):
         raise ValueError(f"{name}: two roles share one file")
     return Domain(name=name, **paths, regression=regression)

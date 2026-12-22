@@ -21,7 +21,8 @@ INSTRUCTION = {
     ),
     "score": (
         "Write a Python function for the optimization task below. It is graded by the quality of "
-        "its answers on hidden cases, so aim for the best objective you can within the time limit. "
+        "its answers on hidden cases, so aim for the best objective you can. Each case allows 0.6 "
+        "seconds. Use only the Python standard library. "
         "Answer with one ```python code block.\n\n"
     ),
     "assert": "Complete the task below in Python. Answer with one ```python code block.\n\n",

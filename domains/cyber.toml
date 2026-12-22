@@ -1,0 +1,8 @@
+# Defensive security: safe input handling, authentication, detection and triage. Pass or fail.
+# Built by: scripts/build_tasks.py cyber
+train = "cyber_train.jsonl"
+dev = "cyber_dev.jsonl"
+sealed = "cyber_sealed.jsonl"
+canary = "cyber_canary.jsonl"
+known = "cyber_known.jsonl"
+regression = ["humaneval.jsonl", "mbpp.jsonl"]

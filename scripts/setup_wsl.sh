@@ -3,7 +3,7 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq bubblewrap build-essential python3-venv python3-numpy >/dev/null
+apt-get install -y -qq bubblewrap build-essential python3-dev python3-venv python3-numpy >/dev/null
 id lab &>/dev/null || useradd -m -s /bin/bash lab
 printf '[boot]\nsystemd=true\n[user]\ndefault=lab\n' > /etc/wsl.conf
 sudo -u lab -H bash -euo pipefail <<'U'

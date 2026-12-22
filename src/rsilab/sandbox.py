@@ -35,10 +35,12 @@ class Run:
 
 def _limits(cpu_seconds: int, memory_mb: int):
     def apply():
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
         resource.setrlimit(resource.RLIMIT_AS, (memory_mb * 1024 * 1024,) * 2)
         resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT,) * 2)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        # 1, not 0: the kernel still pipes a crash to WSL's dump handler when the limit is 0.
+        core = 1 if resource.getrlimit(resource.RLIMIT_CORE)[1] else 0
+        resource.setrlimit(resource.RLIMIT_CORE, (core, core))
 
     return apply
 

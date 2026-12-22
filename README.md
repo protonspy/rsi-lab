@@ -36,6 +36,7 @@ written down before the run. Only what beats its control enters the workflow.
 | `verify.py` | Judges solutions by stdin/stdout, function call or test program, with testlib checkers |
 | `data.py` | Converts HumanEval+, MBPP+, LiveCodeBench and CodeContests+ to one format |
 | `generate.py` | Batch sampling with vLLM, in its own process |
+| `select.py` | Builds training data from verified samples, plus the random and compile-only control arms |
 | `evaluate.py` | Scores samples and reports pass@1 and pass@n |
 | `train_sft.py` | LoRA fine-tuning with TRL, in its own process |
 | `stats.py` | Paired cluster bootstrap and minimum detectable effect |

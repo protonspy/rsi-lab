@@ -50,6 +50,7 @@ def main() -> None:
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
         warmup_steps=5,
+        include_num_input_tokens_seen="non_padding",
         max_length=args.max_length,
         bf16=True,
         gradient_checkpointing=True,

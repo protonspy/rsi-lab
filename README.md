@@ -1,15 +1,16 @@
 # rsi-lab
 
-A one-GPU lab for **verified self-improvement of small coding models**
-(`Qwen/Qwen2.5-Coder-*`). The model writes solutions, hidden tests judge them, a LoRA adapter is
-trained on the accepted ones, and the new generation replaces the old one only if it passes a
-statistical promotion gate.
+A domain-agnostic workflow for **verified recursive self-improvement of small coding models**
+(`Qwen/Qwen2.5-Coder-*`). The model writes programs, hidden checks judge them, a LoRA adapter is
+trained on the better ones, and the new generation replaces the old one only if it passes a
+statistical promotion gate. An outer loop improves the training recipe the same way.
 
-It runs on a single RTX 3060 12 GB first and is meant to move to cloud GPUs later.
+The goal is specialist small models. A domain is a set of tasks with a check, and the loop knows
+nothing else about it. Experiments start on one RTX 3060 12 GB with the 0.5B model; recipes that win
+move to larger models on rented GPUs.
 
-> **Status: early.** The verifier, statistics, gate and audit log work and are tested. No
-> self-improvement result has been obtained yet, and this README will not claim one before the gate
-> does.
+> **Status: early.** The whole workflow runs and is tested. No self-improvement result has passed the
+> gate yet, and this README will not claim one before it does.
 
 ## The idea
 
@@ -26,21 +27,47 @@ generate ──> verify ──> filter ──> train LoRA ──> evaluate ─�
 ```
 
 Research findings become hypotheses with a threshold, a compute-matched control and a kill criterion
-written down before the run. Only what beats its control enters the workflow.
+written down before the run ([experiments/](experiments/)). Only what beats its control enters the
+workflow.
+
+First lesson from the pilot: one LoRA round gave the 1.5B +3.6 points on HumanEval+, and so did the
+untrained model sampled at temperature 0.5 instead of 0.8. That gain was sharpening, not learning.
+Every model is now compared at its own best temperature.
+
+## Domains
+
+| Domain | Tasks | Check |
+|---|---|---|
+| `code` | 12,500 function-level problems (AceCode) | hidden tests |
+| `algo` | 58 combinatorial optimization families: routing, packing, scheduling, graphs, location | solution quality against a greedy method |
+| `drone` | 17 civil drone design families: part choice, structures, control tuning, flight planning | physics model stated in the task |
+| `cyber` | 34 defensive security families: input handling, authentication, detection, triage | normal and hostile hidden cases |
+
+Whole groups of related families are held out, so a sealed task never has a sibling in training. The
+gate resamples families, not single problems.
+
+To add a domain, write its tasks in `src/rsilab/tasks/` (a statement, a case generator, and a
+reference method with a judge or a reference solution), run `scripts/build_tasks.py`, and name the
+files in `domains/<name>.toml`.
 
 ## What is here
 
 | Module | Purpose |
 |---|---|
 | `sandbox.py` | Runs untrusted code in bubblewrap: no network, no view of the host, bounded CPU, memory and output |
-| `verify.py` | Judges solutions by stdin/stdout, function call or test program, with testlib checkers |
+| `verify.py` | Judges programs by stdin/stdout, function call, answer quality or test program |
+| `judges.py`, `tasks/` | Trusted judges and the generated domains |
+| `domain.py` | Loads a domain: train, dev, sealed, canary and regression sets |
 | `data.py` | Converts HumanEval+, MBPP+, LiveCodeBench, CodeContests+ and AceCode to one format |
 | `generate.py` | Batch sampling with vLLM, in its own process |
 | `select.py` | Builds training data from verified samples, plus the random and compile-only control arms |
-| `evaluate.py` | Scores samples and reports pass@1 and pass@n |
+| `evolve.py` | Evolutionary search: the model improves its own best programs, steered by public cases |
+| `evaluate.py` | Scores samples: mean, best of n, and the harness pick on public cases |
 | `train_sft.py` | LoRA fine-tuning with TRL, in its own process |
 | `stats.py` | Paired cluster bootstrap and minimum detectable effect |
-| `gate.py` | Six ordered promotion checks that return one bit to the loop |
+| `loop.py` | The inner loop: generate, verify, select, train, repeat; resumes where it stopped |
+| `meta.py` | The outer loop: edits the recipe one field at a time, with a placebo trial |
+| `gate.py`, `promote.py` | Six ordered promotion checks; the only reader of the sealed sets |
 | `ledger.py` | Append-only, hash-chained audit log |
 
 ### Verifier guarantees
@@ -81,10 +108,12 @@ Requires Windows 11 with WSL2 (or Linux) and an NVIDIA driver with CUDA support 
 
 ```powershell
 wsl --install Ubuntu-24.04 --name rsi-lab --location D:\WSL\rsi-lab --no-launch
-wsl -d rsi-lab -u root -- bash /mnt/d/rsi-lab/scripts/setup_wsl.sh
+wsl -d rsi-lab -u root -- bash /mnt/d/rsi-lab/scripts/setup.sh
 ```
 
-The setup script expects the repository at `D:\rsi-lab`. Models, data and runs live inside the
+On a rented GPU pod, clone the repository and run the same script as root. It stops if the machine
+cannot isolate model-written code, which some container hosts do not allow. This path has not been
+tried yet. Models, data and runs live inside the
 distribution, under the home directory of the `lab` user.
 
 ## Usage
@@ -92,14 +121,17 @@ distribution, under the home directory of the `lab` user.
 Inside the distribution, from the repository folder:
 
 ```bash
-bash scripts/lab.sh python -m rsilab.data humaneval
-bash scripts/lab.sh python -m rsilab.generate --problems ~/data/humaneval.jsonl \
-    --out ~/runs/base/humaneval.jsonl --model Qwen/Qwen2.5-Coder-1.5B-Instruct --n 8
-bash scripts/lab.sh python -m rsilab.evaluate --problems ~/data/humaneval.jsonl \
-    --samples ~/runs/base/humaneval.jsonl
+bash scripts/lab.sh python scripts/build_tasks.py algo drone cyber
+bash scripts/lab.sh python -m rsilab.loop --domain algo --name algo_s0 --rounds 3 --per-round 560 --n 16
+bash scripts/lab.sh python -m rsilab.meta --domain algo --name meta_algo --steps 8
+bash scripts/lab.sh python -m rsilab.promote --domain algo --signed-by you \
+    --candidate ~/runs/algo_s0/round3/adapter
 bash scripts/lab.sh python scripts/check_references.py   # is the verifier itself healthy?
 bash scripts/lab.sh pytest
 ```
+
+`scripts/queue.sh` runs jobs from `~/queue` one at a time, which is how one GPU serves many
+experiments. The `code` domain needs `rsilab.data acecode` and `scripts/split_acecode.py` first.
 
 ## Licences
 

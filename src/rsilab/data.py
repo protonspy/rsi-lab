@@ -33,7 +33,7 @@ def humaneval() -> Iterator[Problem]:
         test = f"{row['test']}\ncheck({row['entry_point']})"
         yield Problem(
             row["task_id"], "humaneval+", "assert", row["prompt"], [{"code": test}], 15,
-            fn=row["entry_point"],
+            fn=row["entry_point"], meta={"reference": row["prompt"] + row["canonical_solution"]},
         )  # fmt: skip
 
 
@@ -42,7 +42,13 @@ def mbpp() -> Iterator[Problem]:
     for row in file.read().to_pylist():
         prompt = f"{row['prompt']}\nYour code should pass this test:\n{row['test_list'][0]}"
         yield Problem(
-            f"mbpp/{row['task_id']}", "mbpp+", "assert", prompt, [{"code": row["test"]}], 15
+            f"mbpp/{row['task_id']}",
+            "mbpp+",
+            "assert",
+            prompt,
+            [{"code": row["test"]}],
+            15,
+            meta={"reference": row["code"]},
         )
 
 

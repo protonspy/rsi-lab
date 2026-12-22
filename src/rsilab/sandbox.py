@@ -17,7 +17,8 @@ BWRAP = [
     "--uid", "65534", "--gid", "65534", "--hostname", "sandbox", "--clearenv",
     "--setenv", "PATH", "/usr/bin", "--setenv", "OPENBLAS_NUM_THREADS", "1",
     "--setenv", "PYTHONHASHSEED", "0", "--setenv", "HOME", "/tmp",
-    "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+    "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc/alternatives", "/etc/alternatives",
+    "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
     "--symlink", "usr/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev",
     "--size", str(64 * 1024 * 1024), "--tmpfs", "/tmp", "--chdir", "/tmp",
 ]  # fmt: skip

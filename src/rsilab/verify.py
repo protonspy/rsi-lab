@@ -33,7 +33,7 @@ _s.stdout.write("\\n" + _q["mark"] + _j.dumps(_r))
 
 PRELUDE = (
     "import sys, math, re, heapq, bisect, itertools, functools, collections, string, random\n"
-    "from typing import *\nfrom collections import *\nfrom math import *\n"
+    "from typing import *\nfrom collections import *\n"
     "from functools import *\nfrom itertools import *\nfrom heapq import *\nfrom bisect import *\n"
     "sys.setrecursionlimit(100000)\n"
 )

@@ -63,6 +63,18 @@ against a determined attacker.
 5. **Regression:** no suite may lose more than 3 pp, against both the champion and generation 0.
 6. **Signature:** a human signs off.
 
+## Research
+
+The design comes from a literature review of December 2026. Every number carries its source link and
+how it was obtained.
+
+- [Report](<reports/RSI com Qwen Coder em 12GB.md>) (Portuguese): recommended workflow, twelve
+  hypotheses with thresholds and kill criteria, phased plan, risks.
+- [Research notes](<research_notes/RSI com Qwen Coder em 12GB/>) (English): eight topic files behind
+  the report.
+
+Most sources are preprints with author-reported numbers.
+
 ## Setup
 
 Requires Windows 11 with WSL2 (or Linux) and an NVIDIA driver with CUDA support in WSL.
@@ -85,6 +97,7 @@ bash scripts/lab.sh python -m rsilab.generate --problems ~/data/humaneval.jsonl 
     --out ~/runs/base/humaneval.jsonl --model Qwen/Qwen2.5-Coder-1.5B-Instruct --n 8
 bash scripts/lab.sh python -m rsilab.evaluate --problems ~/data/humaneval.jsonl \
     --samples ~/runs/base/humaneval.jsonl
+bash scripts/lab.sh python scripts/check_references.py   # is the verifier itself healthy?
 bash scripts/lab.sh pytest
 ```
 

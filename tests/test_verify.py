@@ -50,6 +50,10 @@ def test_partial_credit_counts_tests_before_failure():
     assert verify(SUM, "print(3)").tests_passed == 1
 
 
+def test_numpy_works_inside():
+    assert sandbox.run_python("import numpy as np;print(np.ones(3).sum())").stdout == "3.0\n"
+
+
 def test_no_network():
     r = sandbox.run_python("import socket;socket.create_connection(('1.1.1.1',53),2)")
     assert r.status == "error"

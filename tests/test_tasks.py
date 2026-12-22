@@ -1,9 +1,12 @@
 import importlib
+import json
+from dataclasses import replace
 
 import pytest
 
 from rsilab import judges
-from rsilab.tasks.base import canary
+from rsilab.evaluate import score, system_score
+from rsilab.tasks.base import canary, shorten
 from rsilab.verify import verify
 
 DOMAINS = ["algo", "drone"]
@@ -52,7 +55,9 @@ CYBER = importlib.import_module("rsilab.tasks.cyber").tasks
 def test_every_security_variant_builds_with_enough_cases(name):
     for variant in range(6):
         problem = CYBER.problem(name, variant)
-        assert len(problem.tests) >= 6
+        assert len(problem.tests) >= 4
+        assert not any(t in problem.tests for t in problem.public)
+        assert len({t["output"] for t in problem.tests}) >= 2
         for option in CYBER.tasks[name].options:
             assert "{" + option + "}" not in problem.prompt
 
@@ -87,3 +92,22 @@ def test_graded_check_end_to_end(code, low, high):
 
 def test_canary_rejects_a_good_program():
     assert not verify(canary(PACK), FIRST_FIT).passed
+
+
+def test_statement_shows_the_call_shape():
+    assert shorten(([1, 2, 3], [(1, 2)], 4)) == "([1, 2, ...], [(1, 2)], 4)"
+    prompts = {registry("algo").problem("bins_plain", v).prompt for v in range(3)}
+    assert len(prompts) == 1
+
+
+def test_harness_picks_on_public_cases_only(tmp_path):
+    bad = "def pack(items, capacity):\n    return list(range(len(items)))"
+    samples = tmp_path / "s.jsonl"
+    texts = [f"```python\n{code}\n```" for code in (bad, FIRST_FIT, "x")]
+    samples.write_text(json.dumps({"id": PACK.id, "texts": texts}) + "\n")
+    (row,) = score([PACK], samples)
+    assert row["picked"] == 1
+    assert system_score([row]) == pytest.approx(100, abs=0.1)
+    (row,) = score([replace(PACK, public=[])], samples)
+    assert row["picked"] is None
+    assert system_score([row]) is None

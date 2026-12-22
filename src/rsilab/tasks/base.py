@@ -32,22 +32,39 @@ class Registry:
         self.tasks[name] = Task(full, signature, text, make, judge, base, goal)
 
     def problem(self, name: str, variant: int, cases: int = 3) -> Problem:
-        """Variant k draws its own cases; the statement shows one tiny part of what to expect."""
+        """Variant k draws its own cases. The statement is the same for every variant."""
         task = self.tasks[name]
         rng = random.Random(f"{task.name}/{variant}")
-        tests = []
-        while len(tests) < cases:
-            args = task.make(rng)
-            reference = task.judge(args, task.base(args))
-            if reference is None or reference <= 0:
-                raise ValueError(f"{task.name}: the reference method failed")
-            tests.append({"args": repr(args), "reference": reference})
-        prompt = f"{task.text}\n\nWrite `def {task.signature}:`."
+        tests = [self._case(task, rng) for _ in range(cases)]
+        public = [self._case(task, rng) for _ in range(2)]
+        function = task.signature.split("(")[0]
+        shown = ", ".join(map(shorten, task.make(random.Random(f"{task.name}/example"))))
+        prompt = (
+            f"{task.text}\n\nWrite `def {task.signature}:`. Example of a call, with long lists cut "
+            f"short: `{function}({shown})`"
+        )
         return Problem(
             f"{task.name}/{variant}", task.name, "score", prompt, tests, cpu_seconds=3,
-            fn=task.signature.split("(")[0], checker=task.name, family=name,
-            meta={"goal": task.goal},
+            fn=function, checker=task.name, family=name, meta={"goal": task.goal}, public=public,
         )  # fmt: skip
+
+    @staticmethod
+    def _case(task: Task, rng: random.Random) -> dict:
+        args = task.make(rng)
+        reference = task.judge(args, task.base(args))
+        if reference is None or reference <= 0:
+            raise ValueError(f"{task.name}: the reference method failed")
+        return {"args": repr(args), "reference": reference}
+
+
+def shorten(value) -> str:
+    """repr with lists cut to two items."""
+    if isinstance(value, list):
+        shown = [shorten(x) for x in value[:2]] + ["..."] * (len(value) > 2)
+        return f"[{', '.join(shown)}]"
+    if isinstance(value, tuple):
+        return f"({', '.join(map(shorten, value))}{',' * (len(value) == 1)})"
+    return repr(value)
 
 
 def canary(problem: Problem) -> Problem:
@@ -100,8 +117,34 @@ class CheckRegistry:
         text = task.text
         for key, value in chosen.items():
             text = text.replace("{" + key + "}", str(value))
-        prompt = f"{text}\n\nWrite `def {task.signature}:`."
+        function = task.signature.split("(")[0]
+        public = examples(tests)
+        tests = [t for t in tests if t not in public]
+        shown = "\n".join(f"{function}{_call(t['args'])} == {t['output']}" for t in public)
+        prompt = f"{text}\n\nWrite `def {task.signature}:`. Examples:\n{shown}"
         return Problem(
             f"{task.name}/{variant}", task.name, "call", prompt, tests, cpu_seconds=4,
-            fn=task.signature.split("(")[0], family=name, meta={"options": repr(chosen)},
+            fn=function, family=name, meta={"options": repr(chosen)}, public=public,
         )  # fmt: skip
+
+
+def examples(tests: list[dict], count: int = 3, longest: int = 400) -> list[dict]:
+    """Short cases to show, with different answers first.
+
+    The cases left hidden keep at least two answers, or a constant function would pass them.
+    """
+    seen, fresh, repeated = set(), [], []
+    for test in tests:
+        if len(test["args"]) + len(test["output"]) <= longest:
+            (repeated if test["output"] in seen else fresh).append(test)
+            seen.add(test["output"])
+    shown: list[dict] = []
+    for test in fresh + repeated:
+        hidden = {t["output"] for t in tests if t is not test and t not in shown}
+        if len(hidden) >= 2 and len(shown) < count:
+            shown.append(test)
+    return shown
+
+
+def _call(args: str) -> str:
+    return args[:-2] + ")" if args.endswith(",)") else args

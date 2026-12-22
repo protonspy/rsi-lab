@@ -50,7 +50,7 @@ def paired_bootstrap(
         pick = rng.integers(0, k, size=(min(500, draws - start), k))
         means[start : start + len(pick)] = sums[pick].sum(1) / sizes[pick].sum(1)
     low, high = np.quantile(means, [alpha, 1 - alpha])
-    return Paired(100 * delta.mean(), 100 * low, 100 * high, len(delta), k)
+    return Paired(float(100 * delta.mean()), float(100 * low), float(100 * high), len(delta), k)
 
 
 def _item_mean(x: np.ndarray) -> np.ndarray:

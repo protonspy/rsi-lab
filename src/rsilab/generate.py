@@ -47,6 +47,33 @@ def _end(args) -> int | None:
     return None if args.limit is None else args.skip + args.limit
 
 
+def load_engine(args):
+    from vllm import LLM
+
+    return LLM(
+        args.model,
+        max_model_len=args.max_prompt + args.max_tokens,
+        gpu_memory_utilization=args.gpu_memory,
+        max_num_seqs=args.max_seqs,
+        enable_lora=bool(args.adapter),
+        max_lora_rank=64,
+        seed=args.seed,
+    )
+
+
+def request(adapter: str | None):
+    from vllm.lora.request import LoRARequest
+
+    return LoRARequest("candidate", 1, adapter) if adapter else None
+
+
+def prompt_ids(tokenizer, message: str) -> list[int]:
+    text = tokenizer.apply_chat_template(
+        [{"role": "user", "content": message}], tokenize=False, add_generation_prompt=True
+    )
+    return tokenizer(text, add_special_tokens=False)["input_ids"]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--problems", type=Path, nargs="+", required=True)
@@ -70,18 +97,8 @@ def main() -> None:
     if len(args.temperature) == 1:
         args.temperature *= len(args.out)
 
-    from vllm import LLM
-
     start = time.monotonic()
-    llm = LLM(
-        args.model,
-        max_model_len=args.max_prompt + args.max_tokens,
-        gpu_memory_utilization=args.gpu_memory,
-        max_num_seqs=args.max_seqs,
-        enable_lora=bool(args.adapter),
-        max_lora_rank=64,
-        seed=args.seed,
-    )
+    llm = load_engine(args)
     load_seconds = time.monotonic() - start
     for source, target, heat in zip(args.problems, args.out, args.temperature, strict=True):
         _generate(llm, source, target, heat, load_seconds, args)
@@ -89,19 +106,13 @@ def main() -> None:
 
 def _generate(llm, source: Path, target: Path, heat: float, load_seconds: float, args) -> None:
     from vllm import SamplingParams
-    from vllm.lora.request import LoRARequest
 
     with open(source, encoding="utf-8") as f:
         problems = [_without_tests(line) for line in itertools.islice(f, args.skip, _end(args))]
     tokenizer = llm.get_tokenizer()
     prompts, kept = [], []
     for problem in problems:
-        text = tokenizer.apply_chat_template(
-            [{"role": "user", "content": user_message(problem)}],
-            tokenize=False,
-            add_generation_prompt=True,
-        )
-        ids = tokenizer(text, add_special_tokens=False)["input_ids"]
+        ids = prompt_ids(tokenizer, user_message(problem))
         prompts.append({"prompt_token_ids": ids})
         kept.append(len(ids) <= args.max_prompt)
     sampling = SamplingParams(
@@ -111,10 +122,9 @@ def _generate(llm, source: Path, target: Path, heat: float, load_seconds: float,
         max_tokens=args.max_tokens,
         seed=args.seed,
     )
-    adapter = LoRARequest("candidate", 1, args.adapter) if args.adapter else None
     start = time.monotonic()
     fitting = [p for p, keep in zip(prompts, kept, strict=True) if keep]
-    outputs = iter(llm.generate(fitting, sampling, lora_request=adapter))
+    outputs = iter(llm.generate(fitting, sampling, lora_request=request(args.adapter)))
     seconds = time.monotonic() - start
 
     tokens = truncated = 0

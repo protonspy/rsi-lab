@@ -37,7 +37,14 @@ def call(module: str, log: Path, *arguments: object) -> None:
 
 
 def sample(
-    run: Call, folder: Path, sets: dict[str, Path], model: str, adapter: Path | None, *extra: object
+    run: Call,
+    folder: Path,
+    sets: dict[str, Path],
+    model: str,
+    adapter: Path | None,
+    *extra: object,
+    module: str = "generate",
+    harness: bool = True,
 ) -> dict[str, Path]:
     """Generates and scores each set once; returns the samples file per set."""
     files = {name: folder / f"{name}.jsonl" for name in sets}
@@ -45,13 +52,32 @@ def sample(
     if todo:
         lora = ("--adapter", adapter) if adapter else ()
         run(
-            "generate", folder / "generate.log", "--model", model, *lora, "--max-seqs", 256,
+            module, folder / "generate.log", "--model", model, *lora, "--max-seqs", 512,
             "--problems", *(sets[n] for n in todo), "--out", *(files[n] for n in todo), *extra,
         )  # fmt: skip
     for name, file in files.items():
         if not file.with_suffix(".summary.json").exists():
-            run("evaluate", folder / "evaluate.log", "--problems", sets[name], "--samples", file)
+            run(
+                "evaluate", folder / "evaluate.log", *(() if harness else ("--no-harness",)),
+                "--problems", sets[name], "--samples", file,
+            )  # fmt: skip
     return files
+
+
+HEATS = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+
+
+def best_temperature(
+    run: Call, folder: Path, dev: Path, model: str, adapter: Path | None, n: int
+) -> tuple[float, Path]:
+    """The temperature with the best dev mean, and the scores file at that temperature."""
+    sets = {f"dev_t{heat}": dev for heat in HEATS}
+    files = sample(
+        run, folder, sets, model, adapter, "--n", n, "--seed", 5, "--temperature", *HEATS
+    )
+    tables = {h: files[f"dev_t{h}"].with_suffix(".scores.jsonl") for h in HEATS}
+    best = max(HEATS, key=lambda h: value_matrix(tables[h])[1].mean())
+    return best, tables[best]
 
 
 def merge(parts: list[Path], target: Path) -> int:
@@ -74,10 +100,14 @@ def run_loop(args: argparse.Namespace, run: Call = call) -> Path:
     for number in range(1, args.rounds + 1):
         folder = root / f"round{number}"
         source = None if args.frozen_generator else adapter
+        # Evolution splits the same number of samples over its generations.
+        search = ("--generations", args.generations) if args.generations > 1 else ()
         train = sample(
             run, folder, {"train": subject.train}, args.model, source,
-            "--n", args.n, "--seed", 1000 * args.seed + number, "--temperature", args.temperature,
+            "--n", args.n // args.generations, *search, "--seed", 1000 * args.seed + number,
+            "--temperature", args.temperature,
             "--skip", args.skip + (number - 1) * args.per_round, "--limit", args.per_round,
+            module="evolve" if search else "generate", harness=False,
         )["train"]  # fmt: skip
         chosen = folder / "chosen.jsonl"
         if not chosen.exists():
@@ -99,7 +129,9 @@ def run_loop(args: argparse.Namespace, run: Call = call) -> Path:
         else:
             examples = json.loads((fresh / "stats.json").read_text())["examples"]
         adapter = fresh
-        sets = {"dev": subject.dev, **subject.regression}
+        sets = {"dev": subject.dev}
+        if number == args.rounds:
+            sets |= subject.regression
         if subject.known:
             sets["known"] = subject.known
         watched = sample(run, folder / "watch", sets, args.model, adapter, "--n", 4, "--seed", 0)
@@ -132,6 +164,7 @@ def parse() -> argparse.Namespace:
     parser.add_argument("--epochs", type=float, default=1.0)
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--generations", type=int, default=1, help="above 1: evolutionary search")
     parser.add_argument("--extra-data", nargs="*", default=[], help="more SFT files, every round")
     parser.add_argument("--chain", action="store_true", help="keep training the last adapter")
     parser.add_argument("--frozen-generator", action="store_true", help="always sample the base")

@@ -4,6 +4,7 @@ Every problem, whatever the domain, is "write a program that a hidden check acce
 needs problem files in the common format (see verify.Problem) and a TOML file in `domains/`.
 """
 
+import json
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,3 +39,10 @@ def load(name: str) -> Domain:
     if len({*paths.values(), *regression.values()}) != len(paths) + len(regression):
         raise ValueError(f"{name}: two roles share one file")
     return Domain(name=name, **paths, regression=regression)
+
+
+def families(problems: Path, ids: list[str]) -> list[str]:
+    """Variants of one family rise and fall together, so the bootstrap resamples families."""
+    with open(problems, encoding="utf-8") as f:
+        family = {row["id"]: row.get("family") for row in map(json.loads, f)}
+    return [family[i] or i for i in ids]

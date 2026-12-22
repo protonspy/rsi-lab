@@ -63,6 +63,8 @@ class Problem:
     checker: str = ""
     family: str = ""
     meta: dict = field(default_factory=dict)
+    public: list[dict] = field(default_factory=list)
+    """Cases the deployed system may run before it answers; never part of `tests`."""
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)

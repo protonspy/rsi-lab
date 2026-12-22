@@ -15,7 +15,7 @@ def lab(tmp_path, monkeypatch):
     def fake(module, log, *arguments):
         options = [str(a) for a in arguments]
         calls.append((module, options))
-        if module == "generate":
+        if module in ("generate", "evolve"):
             outs = options[options.index("--out") + 1 : options.index("--n")]
             for out in map(loop.Path, outs):
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +39,7 @@ def lab(tmp_path, monkeypatch):
 def settings(**change):
     base = dict(name="t", arm="tests", rounds=2, per_round=10, per_problem=4, n=8, temperature=0.8,
                 seed=0, skip=0, epochs=1.0, lr=1e-4, model="m", domain="code",
-                extra_data=[], chain=False, frozen_generator=False)  # fmt: skip
+                extra_data=[], generations=1, chain=False, frozen_generator=False)  # fmt: skip
     return Namespace(**{**base, **change})
 
 
@@ -80,3 +80,12 @@ def test_frozen_generator_and_chain(lab):
     assert "--adapter" not in options_of(calls, "generate")[2]
     loop.run_loop(settings(name="c", chain=True), fake)
     assert "--resume-adapter" in options_of(calls, "train_sft")[-1]
+
+
+def test_evolution_keeps_the_sample_budget(lab):
+    calls, fake = lab
+    loop.run_loop(settings(name="e", generations=4), fake)
+    first = options_of(calls, "evolve")[0]
+    assert first[first.index("--n") + 1] == "2"
+    assert first[first.index("--generations") + 1] == "4"
+    assert len(options_of(calls, "evolve")) == 2

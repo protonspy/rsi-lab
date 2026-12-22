@@ -3,6 +3,7 @@
 One rule for every domain: learn from answers that beat the model's own average on that problem.
 With pass/fail checks this keeps the passes of problems solved sometimes; with graded checks it
 keeps the better half. Always solved teaches nothing, never solved has nothing to teach with.
+Problems with the same statement and different hidden cases compete in one pool.
 
 python -m rsilab.select --problems p.jsonl --samples s.jsonl --out sft.jsonl --arm tests
 Arms: tests (hidden check says better), random (same count per problem, verdict ignored),
@@ -103,16 +104,18 @@ def main() -> None:
     with open(args.samples.with_suffix(".scores.jsonl"), encoding="utf-8") as f:
         scores = {row["id"]: row.get("value", row["passed"]) for row in map(json.loads, f)}
 
-    rng, rows, used = random.Random(args.seed), [], 0
+    pools: dict[str, list[dict]] = {}
     for sample in samples:
-        if sample["id"] in drop:
-            continue
-        values = scores[sample["id"]]
-        prompt = user_message(problems[sample["id"]])
-        chosen = choose(sample["texts"], values, args.arm, args.per_problem, rng)
+        if sample["id"] not in drop:
+            pools.setdefault(user_message(problems[sample["id"]]), []).append(sample)
+    rng, rows, used = random.Random(args.seed), [], 0
+    for prompt, pool in pools.items():
+        texts = [text for sample in pool for text in sample["texts"]]
+        values = [value for sample in pool for value in scores[sample["id"]]]
+        chosen = choose(texts, values, args.arm, args.per_problem * len(pool), rng)
         used += bool(chosen)
         for code in chosen:
-            rows.append({"id": sample["id"], "prompt": prompt, "completion": _fence(code)})
+            rows.append({"id": pool[0]["id"], "prompt": prompt, "completion": _fence(code)})
     rng.shuffle(rows)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:

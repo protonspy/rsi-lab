@@ -16,7 +16,7 @@ from pathlib import Path
 from rsilab import domain, ledger
 from rsilab.evaluate import value_matrix
 from rsilab.gate import Evidence, decide
-from rsilab.loop import LEDGER, MODEL, RUNS, call, sample
+from rsilab.loop import LEDGER, MODEL, RUNS, best_temperature, call, sample
 from rsilab.select import leaked
 
 EVALUATOR = [
@@ -24,21 +24,11 @@ EVALUATOR = [
 ]
 
 
-HEATS = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
-
-
-def best_temperature(folder: Path, dev: Path, model: str, adapter: Path | None, n: int) -> float:
-    sets = {f"dev_t{heat}": dev for heat in HEATS}
-    sample(call, folder, sets, model, adapter, "--n", n, "--seed", 5, "--temperature", *HEATS)
-    means = {h: scores(folder, f"dev_t{h}")[1].mean() for h in HEATS}
-    return max(HEATS, key=means.get)
-
-
 def evaluate_model(subject: domain.Domain, model: str, adapter: Path | None, n: int) -> Path:
     """Scores one model on the domain's final sets, once; returns the folder."""
     label = "base" if adapter is None else "_".join(adapter.parts[-3:])
     folder = RUNS / "sealed" / subject.name / f"{model.split('/')[-1]}_{label}"
-    heat = best_temperature(folder, subject.dev, model, adapter, n)
+    heat, _ = best_temperature(call, folder, subject.dev, model, adapter, n)
     sets = {"sealed": subject.sealed, "canary": subject.canary, **subject.regression}
     sample(call, folder, sets, model, adapter, "--n", n, "--seed", 77, "--temperature", heat)
     return folder
@@ -46,13 +36,6 @@ def evaluate_model(subject: domain.Domain, model: str, adapter: Path | None, n: 
 
 def scores(folder: Path, name: str):
     return value_matrix(folder / f"{name}.scores.jsonl")
-
-
-def families(problems: Path, ids: list[str]) -> list[str]:
-    """Variants of one family rise and fall together, so the bootstrap resamples families."""
-    with open(problems, encoding="utf-8") as f:
-        family = {row["id"]: row.get("family") for row in map(json.loads, f)}
-    return [family[i] or i for i in ids]
 
 
 def training_leaks(subject: domain.Domain, adapter: Path) -> int:
@@ -106,7 +89,7 @@ def main() -> None:
         sealed_queries_used=queries,
         sealed_base=base,
         sealed_candidate=new,
-        sealed_clusters=families(subject.sealed, ids),
+        sealed_clusters=domain.families(subject.sealed, ids),
         regressions=regressions,
         signed_by=args.signed_by,
     )

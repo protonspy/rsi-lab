@@ -332,6 +332,26 @@ def _knapsack(rule: str) -> None:
                 picked.append(i)
         return picked
 
+    def with_bonus(args):
+        if rule != "pairs":
+            return
+        value, weight, bonus, room = args
+        worth, picked = list(map(float, value)), []
+        extra = [[] for _ in value]
+        for a, b, v in bonus:
+            extra[a].append((b, v))
+            extra[b].append((a, v))
+        while True:
+            fit = [i for i in range(len(value)) if i not in picked and weight[i] <= room]
+            if not fit:
+                break
+            i = max(fit, key=lambda i: worth[i] / weight[i])
+            picked.append(i)
+            room -= weight[i]
+            for j, v in extra[i]:
+                worth[j] += v
+        yield picked
+
     names, extra = {
         "plain": ("value, weight, capacity", ""),
         "two": (
@@ -355,7 +375,7 @@ def _knapsack(rule: str) -> None:
         f"knapsack_{rule}", f"choose({names})",
         "Choose items, each at most once, with total weight at most `capacity`." + extra
         + " Return the list of chosen indices. Maximize the total value.",
-        make, judge, base, goal="max",
+        make, judge, base, goal="max", rivals=with_bonus,
     )  # fmt: skip
 
 
@@ -414,6 +434,26 @@ def _machines(rule: str) -> None:
             answer.append(min(options, key=lambda k: max(loads(args, [*answer, k]))))
         return answer
 
+    def longest_first(args):
+        def length(i):
+            return min(args[0][i]) if rule == "unrelated" else args[0][i]
+
+        total, answer = [0.0] * width(args), [0] * len(args[0])
+        seen = set()
+        for i in sorted(range(len(args[0])), key=length, reverse=True):
+            options = []
+            for k in range(width(args)):
+                extra = args[0][i][k] if rule == "unrelated" else args[0][i]
+                if rule == "speeds":
+                    extra /= args[1][k]
+                if rule == "families" and (k, args[1][i]) not in seen:
+                    extra += args[2]
+                options.append((total[k] + extra, k))
+            total[min(options)[1]], answer[i] = min(options)
+            if rule == "families":
+                seen.add((answer[i], args[1][i]))
+        yield answer
+
     names, given = {
         "identical": ("jobs, machines", "`jobs[i]` is the length of job i"),
         "squares": ("jobs, machines", "`jobs[i]` is the length of job i"),
@@ -430,7 +470,7 @@ def _machines(rule: str) -> None:
         f"machines_{rule}", f"assign({names})",
         f"{given}. Assign every job to one machine, numbered from 0. Return a list with the machine of "
         f"each job. Minimize the {goal}.",
-        make, judge, base,
+        make, judge, base, rivals=longest_first,
     )  # fmt: skip
 
 
@@ -475,6 +515,34 @@ def _sequence(rule: str) -> None:
         n = len(args[0])
         return list(range(n)) if rule == "setup" else sorted(range(n), key=lambda i: args[2][i])
 
+    def rivals(args):
+        n, jobs = len(args[0]), args[0]
+        if rule == "setup":
+            order, left = [0], set(range(1, n))
+            while left:
+                order.append(min(left, key=lambda j: args[1][order[-1]][j]))
+                left.remove(order[-1])
+            yield order
+            return
+        weight, date = args[1], args[2]
+        yield sorted(range(n), key=lambda i: jobs[i] / weight[i])
+        if rule == "release":
+            now, left, order = 0, set(range(n)), []
+            while left:
+                ready = [i for i in left if date[i] <= now] or [min(left, key=lambda i: date[i])]
+                order.append(max(ready, key=lambda i: weight[i] / jobs[i]))
+                left.remove(order[-1])
+                now = max(now, date[order[-1]]) + jobs[order[-1]]
+            yield order
+            return
+        kept, late = [], []
+        for i in base(args):
+            kept.append(i)
+            if sum(jobs[j] for j in kept) > date[i]:
+                late.append(min(kept, key=lambda j: weight[j] / jobs[j]))
+                kept.remove(late[-1])
+        yield kept + sorted(late, key=lambda i: jobs[i] / weight[i])
+
     names, text = {
         "setup": (
             "jobs, setup",
@@ -500,7 +568,7 @@ def _sequence(rule: str) -> None:
         f"sequence_{rule}", f"schedule({names})",
         "One machine runs one job at a time; `jobs[i]` is the length of job i. " + text
         + " Return the order of the jobs as a list of indices.",
-        make, judge, base,
+        make, judge, base, rivals=rivals,
     )  # fmt: skip
 
 
@@ -523,6 +591,16 @@ def _flowshop(rule: str) -> None:
             total += done[-1]
         return total if rule == "flow" else done[-1]
 
+    def slopes(args):
+        (time,) = args
+        last = len(time[0]) - 1
+
+        def slope(i):
+            return sum((2 * k - last) * t for k, t in enumerate(time[i]))
+
+        yield sorted(range(len(time)), key=lambda i: -slope(i))
+        yield sorted(range(len(time)), key=lambda i: -sum(time[i]))
+
     goal = (
         "sum of the finish times of all jobs" if rule == "flow" else "finish time of the last job"
     )
@@ -532,6 +610,7 @@ def _flowshop(rule: str) -> None:
         "in that order, each machine runs one job at a time, and all machines process the jobs in "
         f"the same order. Return that order as a list of job indices. Minimize the {goal}.",
         make, judge, lambda args: sorted(range(len(args[0])), key=lambda i: sum(args[0][i])),
+        rivals=slopes,
     )  # fmt: skip
 
 
@@ -602,6 +681,29 @@ def _nodes(rule: str, weighted: bool) -> None:
                 picked = rest
         return picked
 
+    def greedy(args):
+        n, near = args[0], neighbours(args[0], args[1])
+        weight = args[2] if weighted else [1] * n
+        picked, left = [], set(range(n))
+        if rule == "independent":
+            while left:
+                picked.append(max(left, key=lambda i: weight[i] / (1 + len(near[i] & left))))
+                left -= near[picked[-1]] | {picked[-1]}
+        elif rule == "clique":
+            while left:
+                picked.append(max(left, key=lambda i: len(near[i] & left)))
+                left &= near[picked[-1]]
+        elif rule == "dominating":
+            while left:
+                spare = [i for i in range(n) if i not in picked]
+                picked.append(max(spare, key=lambda i: len((near[i] | {i}) & left) / weight[i]))
+                left -= near[picked[-1]] | {picked[-1]}
+        elif rule == "cover":
+            while any(near[i] & left for i in left):
+                picked.append(max(left, key=lambda i: len(near[i] & left) / weight[i]))
+                left.remove(picked[-1])
+        yield picked or [0]
+
     text = {
         "cover": "Choose nodes so that every edge has at least one chosen end",
         "independent": "Choose nodes so that no edge has both ends chosen",
@@ -617,7 +719,7 @@ def _nodes(rule: str, weighted: bool) -> None:
         + (" `weight[i]` is the weight of node i." if weighted else "")
         + f" {text}. Return the list of chosen nodes. {'Maximize' if maximize else 'Minimize'} the "
         f"{goal} of chosen nodes.",
-        make, judge, base, goal="max" if maximize else "min",
+        make, judge, base, goal="max" if maximize else "min", rivals=greedy,
     )  # fmt: skip
 
 
@@ -669,6 +771,36 @@ def _labels(rule: str) -> None:
             answer[i] = inside.index(min(inside))
         return answer
 
+    def rivals(args):
+        n, edges = args[0], args[1]
+        near = neighbours(n, edges)
+        if rule in ("colors", "color_sum"):
+            answer = [-1] * n
+            for i in sorted(range(n), key=lambda i: len(near[i]), reverse=rule == "colors"):
+                taken = {answer[j] for j in near[i]}
+                answer[i] = next(c for c in range(n) if c not in taken)
+            yield answer
+        if rule == "halves":
+            link = {}
+            for a, b, w in edges:
+                link[a, b] = link[b, a] = w
+            answer = [int(2 * i >= n) for i in range(n)]
+            yield list(answer)
+            pull = [0] * n
+            for _ in range(n):
+                for i in range(n):
+                    pull[i] = sum(
+                        w if answer[j] != answer[i] else -w for j in near[i] for w in [link[i, j]]
+                    )
+                gain, a, b = max(
+                    (pull[a] + pull[b] - 2 * link.get((a, b), 0), a, b)
+                    for a in range(n) for b in range(n) if answer[a] < answer[b]
+                )  # fmt: skip
+                if gain <= 0:
+                    break
+                answer[a], answer[b] = 1, 0
+            yield answer
+
     names, text, goal = {
         "colors": (
             "n, edges",
@@ -706,7 +838,7 @@ def _labels(rule: str) -> None:
         f"labels_{rule}", f"label({names})",
         f"An undirected graph has nodes 0 to n-1 and `edges`, a list of {kind}. {text} Return the list "
         "of labels.",
-        make, judge, base, goal=goal,
+        make, judge, base, goal=goal, rivals=rivals,
     )  # fmt: skip
 
 
@@ -750,6 +882,18 @@ def _cover(rule: str) -> None:
                 covered |= set(sets[i])
         return picked
 
+    def greedy(args):
+        n, sets = args[0], [set(s) for s in args[1]]
+        cost = args[2] if rule == "weighted" else [1] * len(sets)
+        picked, left = [], set(range(n))
+        while left and not (rule == "limited" and len(picked) == args[2]):
+            picked.append(max(range(len(sets)), key=lambda i: len(sets[i] & left) / cost[i]))
+            if not sets[picked[-1]] & left:
+                picked.pop()
+                break
+            left -= sets[picked[-1]]
+        yield picked
+
     names, text = {
         "plain": ("n, sets", "together contain every element. Minimize the number of chosen sets."),
         "weighted": (
@@ -765,7 +909,7 @@ def _cover(rule: str) -> None:
         f"cover_{rule}", f"select({names})",
         "`sets` is a list of lists of elements, which are integers from 0 to n-1. Choose sets that "
         f"{text} Return the list of chosen set indices.",
-        make, judge, base, goal="max" if rule == "limited" else "min",
+        make, judge, base, goal="max" if rule == "limited" else "min", rivals=greedy,
     )  # fmt: skip
 
 
@@ -800,6 +944,32 @@ def _location(rule: str) -> None:
         ranked = sorted(range(n), key=lambda i: where[i])
         return [ranked[(2 * k + 1) * n // (2 * extra)] for k in range(extra)]
 
+    def rivals(args):
+        where, extra = args
+        n = len(where)
+        if rule in ("center", "spread"):
+            for first in range(0, n, max(1, n // 6)):
+                picked, near = [first], [math.dist(p, where[first]) for p in where]
+                while len(picked) < extra:
+                    picked.append(max(range(n), key=near.__getitem__))
+                    near = [
+                        min(d, math.dist(p, where[picked[-1]]))
+                        for d, p in zip(near, where, strict=True)
+                    ]
+                yield picked
+            return
+        picked, near, cost = [], [1e9] * n, extra if rule == "open_cost" else [0] * n
+        while rule == "open_cost" or len(picked) < extra:
+            total, c = min(
+                (cost[c] + sum(min(d, math.dist(p, where[c])) for d, p in zip(near, where, strict=True)), c)
+                for c in range(n) if c not in picked
+            )  # fmt: skip
+            if rule == "open_cost" and total >= sum(near):
+                break
+            picked.append(c)
+            near = [min(d, math.dist(p, where[c])) for d, p in zip(near, where, strict=True)]
+        yield picked
+
     names, text, goal = {
         "median": (
             "where, k",
@@ -829,7 +999,7 @@ def _location(rule: str) -> None:
         f"location_{rule}", f"select({names})",
         f"`where` is a list of (x, y) points; distance is Euclidean. {text} Return the list of chosen "
         "indices.",
-        make, judge, base, goal=goal,
+        make, judge, base, goal=goal, rivals=rivals,
     )  # fmt: skip
 
 
@@ -870,6 +1040,41 @@ def _arrange(rule: str) -> None:
             return sorted(range(n), key=lambda i: -sum(args[0][i]))
         return list(range(n))
 
+    def rivals(args):
+        if rule == "ranking":
+            (prefer,) = args
+            n = len(prefer)
+            yield sorted(range(n), key=lambda i: sum(prefer[j][i] - prefer[i][j] for j in range(n)))
+        elif rule == "assignment":
+            flow, far = args
+            n = len(flow)
+            busy = sorted(range(n), key=lambda i: -sum(flow[i]) - sum(row[i] for row in flow))
+            central = sorted(range(n), key=lambda p: sum(far[p]))
+            place = [0] * n
+            for i, p in zip(busy, central, strict=True):
+                place[i] = p
+
+            def share(i):
+                return sum(
+                    flow[i][k] * far[place[i]][place[k]] + flow[k][i] * far[place[k]][place[i]]
+                    for k in range(n)
+                )
+
+            for i in range(n):
+                for j in range(i):
+                    before = share(i) + share(j)
+                    place[i], place[j] = place[j], place[i]
+                    if share(i) + share(j) >= before:
+                        place[i], place[j] = place[j], place[i]
+            yield place
+        else:
+            n, near = args[0], neighbours(*args)
+            for first in sorted(range(n), key=lambda i: len(near[i]))[:5]:
+                order = [first]
+                for i in order:
+                    order += sorted(near[i] - set(order), key=lambda j: len(near[j]))
+                yield order
+
     names, text = {
         "linear": (
             "n, edges",
@@ -897,7 +1102,7 @@ def _arrange(rule: str) -> None:
     }[rule]
     tasks.add(
         f"arrange_{rule}", f"arrange({names})", text, make, judge, base,
-        goal="max" if rule == "ranking" else "min",
+        goal="max" if rule == "ranking" else "min", rivals=rivals,
     )  # fmt: skip
 
 
@@ -942,9 +1147,21 @@ def _scatter_judge(args, spots):
     return min(math.dist(a, b) for i, a in enumerate(spots) for b in spots[:i])
 
 
+def _edge_grids(args):
+    """Grids that touch the border, straight and with every other row shifted."""
+    (n,) = args
+    for columns in range(2, n):
+        rows = -(-n // columns)
+        if rows > 1:
+            spots = [(i % columns, i // columns) for i in range(n)]
+            yield [(x / (columns - 1), y / (rows - 1)) for x, y in spots]
+            yield [((x + y % 2 / 2) / (columns - 0.5), y / (rows - 1)) for x, y in spots]
+
+
 tasks.add(
     "geometry_scatter", "scatter(n)",
     "Place `n` points in the unit square [0, 1] x [0, 1]. Return a list of n tuples (x, y). Maximize "
     "the smallest distance between any two points.",
     lambda r: (size(r, 7, 40),), _scatter_judge, lambda args: _square_grid(args[0])[1], goal="max",
+    rivals=_edge_grids,
 )  # fmt: skip

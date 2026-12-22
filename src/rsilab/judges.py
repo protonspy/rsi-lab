@@ -9,6 +9,8 @@ from importlib import import_module
 
 Judge = Callable[[tuple, object], float | None]
 _JUDGES: dict[str, Judge] = {}
+SHARPNESS = 3
+"""Exponent on the ratio: a valid but lazy answer is often within 10% of a sensible one."""
 BEST = 2.0
 """Cap on quality, so one lucky case cannot dominate a mean."""
 
@@ -38,4 +40,4 @@ def quality(objective: float, reference: float, goal: str) -> float:
         ratio = BEST
     else:
         ratio = reference / objective
-    return min(BEST, max(0.0, ratio))
+    return min(BEST, max(0.0, ratio) ** SHARPNESS)

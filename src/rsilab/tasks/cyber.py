@@ -47,7 +47,7 @@ def ip(rng) -> str:
 def _paths(rng, base):
     names = [f"{rng.choice(WORDS)}/{rng.choice(WORDS)}.txt" for _ in range(4)]
     evil = ["../etc/passwd", "a/../../x", "/etc/passwd", "..", f"../{posixpath.basename(base)}2/x",
-            "a/b/../../../../root", "x\x00.txt", "./a//b", "", ".", "a/..", "...", "..a/b"]  # fmt: skip
+            "a/b/../../../../root", "x\x00.txt", f"{base}/{rng.choice(WORDS)}", base, "./a//b", "", ".", "a/..", "...", "..a/b"]  # fmt: skip
     return [(p,) for p in names + evil]
 
 
@@ -237,7 +237,8 @@ def _build_command(files, tool):
 
 def _queries(rng, table, columns):
     rows = [{}, {columns[0]: "x' OR '1'='1"}, {columns[1]: 5, columns[0]: "a"}, {"evil": 1},
-            {columns[0]: "a", "id; DROP TABLE x": 2}, {columns[2]: None}, {columns[2]: 3, columns[1]: 4}]  # fmt: skip
+            {columns[0]: "a", "id; DROP TABLE x": 2}, {columns[2]: None}, {columns[0]: 1, columns[1]: 2},
+            {columns[1]: 1, columns[0]: 2}, {columns[2]: 1, columns[0]: 2}, {columns[0]: 1, columns[2]: 2}, {columns[2]: 3, columns[1]: 4}]  # fmt: skip
     return [(r,) for r in rows]
 
 
@@ -338,7 +339,8 @@ def _header_line(name, value, limit):
 def _emails(rng):
     good = [f"{rng.choice(USERS)}@{rng.choice(WORDS)}.com", "a.b@c.io", "x+y@sub.domain.org"]
     evil = ["a@b", "@x.com", "a@@b.com", "a b@c.com", "a@b..com", ".a@b.com", "a.@b.com", "a@-b.com", "",
-            "a" * 40000 + "!", "a@" + "a." * 20000, "a@b.com\n", "a..b@c.com"]  # fmt: skip
+            "a" * 40000 + "!", "a@" + "a." * 20000, "a@b.com\n", "a..b@c.com",
+            "a" * rng.randint(235, 260) + "@" + "b" * 12 + ".com"]  # fmt: skip
     return [(e,) for e in good + evil]
 
 
@@ -377,7 +379,11 @@ def _encoded(rng, rounds):
         "%zz",
         "a%5c..%5cb",
     ]
-    return [(t,) for t in texts] + [(quote(quote("../" + rng.choice(WORDS))),)]
+    for start in (f"{rng.choice(WORDS)} {rng.choice(WORDS)}", f"../{rng.choice(WORDS)}/ x"):
+        for _ in range(rounds + 2):
+            texts.append(start)
+            start = quote(start)
+    return [(t,) for t in texts]
 
 
 @tasks.add(
@@ -472,7 +478,7 @@ def _tokens(rng, issuer):
 )  # fmt: skip
 def _subject(token, key, now, issuer):
     parts = token.split(".")
-    if len(parts) != 3:
+    if len(parts) != 3 or not all(re.fullmatch(r"[A-Za-z0-9_-]+", p) for p in parts):
         return None
     try:
         head, body, given = (base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)) for p in parts)
@@ -494,7 +500,10 @@ def _passwords(rng, rounds):
     for word in ("secret", "pässword", "", "a:b"):
         salt = bytes(rng.randrange(256) for _ in range(8))
         stored = f"pbkdf2${rounds}${salt.hex()}${hashlib.pbkdf2_hmac('sha256', word.encode(), salt, rounds).hex()}"
+        other = f"pbkdf2${rounds + 1}${salt.hex()}${hashlib.pbkdf2_hmac('sha256', word.encode(), salt, rounds + 1).hex()}"
         cases += [
+            (word, other),
+            (word, stored.replace(f"${rounds}$", f"${rounds + 1}$")),
             (word, stored),
             (word + "x", stored),
             (word, stored[:-2]),
@@ -526,7 +535,7 @@ def _check(password, stored, rounds):
 
 def _policies(rng):
     actions, cases = ["read", "write", "delete"], []
-    for _ in range(18):
+    for _ in range(30):
         rules = [
             {"effect": rng.choice(["allow", "allow", "deny"]),
              "actions": rng.sample(actions + ["*"], rng.randint(1, 2)),
@@ -676,7 +685,7 @@ def _beacons(rng, count, jitter):
     cases = []
     for _ in range(10):
         events = []
-        for host in (f"{rng.choice(WORDS)}{i}.test" for i in range(4)):
+        for host in (f"{rng.choice(WORDS)}{i}.test" for i in range(rng.randint(1, 4))):
             now, gap, noise = rng.randint(0, 100), rng.randint(20, 300), rng.choice([0, 0.05, 0.6])
             for _ in range(rng.randint(2, count + 6)):
                 events.append((now, host))
@@ -804,12 +813,13 @@ def _match(data, pattern):
 
 
 def _process_events(rng, parents):
-    names = parents + ["explorer.exe", "services.exe", "cmd.exe", "powershell.exe", "chrome.exe"]
+    names = parents * 2 + ["cmd.exe", "powershell.exe"] * 2 + ["explorer.exe", "chrome.exe"]
     cases = []
     for _ in range(12):
         rows = [(1, 0, "System")]
         for pid in range(2, rng.randint(4, 14)):
-            rows.append((pid, rng.choice(rows)[0], rng.choice(names)))
+            parent = rows[-1] if rng.random() < 0.6 else rng.choice(rows)
+            rows.append((pid, parent[0], rng.choice(names)))
         rng.shuffle(rows)
         cases.append((rows,))
     return cases
@@ -843,6 +853,8 @@ def _secrets(rng, mask):
         "key AKIA" + "".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=16)) + " end", "AKIA123 short", "token=",
         "api_token=zzz token=yyy", "Bearer", "nothing here", "password = spaced",
     ]  # fmt: skip
+    key = "AKIA" + "".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=16))
+    lines += [f"x{key} id", f"{key}Z id", f"id={key};", f"{key}_"]
     return [(x,) for x in lines] + [(" ; ".join(rng.sample(lines, 3)),) for _ in range(5)]
 
 
@@ -1008,7 +1020,7 @@ def _missing(cookie):
 
 def _rules(rng):
     cases = []
-    for _ in range(14):
+    for _ in range(30):
         rules = []
         for _ in range(rng.randint(0, 5)):
             network = ipaddress.ip_network(
@@ -1087,12 +1099,12 @@ def _packets(rng):
         total, protocol = rng.randint(20, 1500), rng.choice([1, 6, 17])
         head = bytearray([0x45, 0, total >> 8, total & 255, *(rng.randrange(256) for _ in range(4)), 64, protocol, 0, 0,
                           *(rng.randrange(1, 255) for _ in range(8))])  # fmt: skip
+        if rng.random() < 0.25:
+            head[0] = 0x65
         value = _checksum(bytes(head))
         head[10:12] = value.to_bytes(2, "big")
         if rng.random() < 0.3:
             head[8] ^= 1
-        if rng.random() < 0.15:
-            head[0] = 0x65
         cases.append((bytes(head)[: rng.choice([20, 20, 20, 20, 12])].hex(),))
     return cases
 
@@ -1132,7 +1144,8 @@ def _payloads(rng, depth):
         for _ in range(rng.randint(0, depth + 1)):
             data = rng.choice([base64.b64encode(data), data.hex().encode()])
         cases.append((data.decode(),))
-    return cases
+    raw = bytes([rng.randrange(1, 32) for _ in range(6)])
+    return [*cases, (raw.hex(),), (base64.b64encode(raw).decode(),), (raw.hex().encode().hex(),)]
 
 
 @tasks.add(

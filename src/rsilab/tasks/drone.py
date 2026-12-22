@@ -91,7 +91,7 @@ def _parts(goal_name: str, text: str, goal: str) -> None:
         "exceed neither the motor's max power nor, times `rotors`, the battery's max power. Flight time "
         f"in minutes is 60*0.8*energy/(rotors*P(T) + 8). {text} Return a tuple (motor index, prop "
         "index, battery index).",
-        make, value, lambda args: next(options(args)), goal=goal,
+        make, value, lambda args: next(options(args)), goal=goal, rivals=options,
     )  # fmt: skip
 
 
@@ -121,6 +121,7 @@ tasks.add(
     "60*0.8*density*b/(4*P + 8), where `density` is in Wh/kg. Return (b, D). Maximize the flight time.",
     lambda r: (r.uniform(0.3, 3), r.uniform(120, 260), r.uniform(0.2, 0.7), r.uniform(0.8, 1.225)),
     _battery_value, lambda args: (args[0] * 0.4, args[2] * 0.6), goal="max",
+    rivals=lambda args: [(args[0] * k / 4, args[2]) for k in range(1, 17)],
 )  # fmt: skip
 
 
@@ -160,6 +161,14 @@ def _cells_base(args):
     return 0, series, parallel
 
 
+def _cells_rivals(args):
+    cells, low, high, energy, current = args
+    for kind, (volts, amp_hours, amps, _) in enumerate(cells):
+        for series in range(math.ceil(low / volts), int(high / volts) + 1):
+            need = max(current / amps, energy / (series * volts * amp_hours))
+            yield kind, series, math.ceil(need)
+
+
 tasks.add(
     "battery_cells", "pack(cells, low, high, energy, current)",
     "Design a battery pack. `cells` lists cell types (volts, amp hours, max amps, mass kg). Pick one "
@@ -167,7 +176,7 @@ tasks.add(
     "s*volts must lie between `low` and `high`, p*max amps must be at least `current`, and the energy "
     "s*p*volts*amp_hours must be at least `energy` Wh. Return (type index, s, p). Minimize the total "
     "cell mass.",
-    _cells_make, _cells_value, _cells_base,
+    _cells_make, _cells_value, _cells_base, rivals=_cells_rivals,
 )  # fmt: skip
 
 
@@ -212,6 +221,11 @@ def _tube(square: bool) -> None:
                 return width, width / 5
         return 0.06, 0.012
 
+    def rivals(args):
+        for step in range(5, 61):
+            for wall in (0.0005, 0.001, step / 5000):
+                yield step / 1000, wall
+
     section = "square" if square else "round"
     formulas = (
         "area A = w**2 - v**2 and second moment I = (w**4 - v**4)/12"
@@ -226,7 +240,7 @@ def _tube(square: bool) -> None:
         "force*length*(w/2)/I at most `stress`; tip deflection force*length**3/(3*modulus*I) at most "
         "`sag`; natural frequency sqrt(k/(tip + 0.243*arm mass))/(2*pi) at least `low` Hz, with "
         "k = 3*modulus*I/length**3 and `tip` the motor mass. Return (w, t). Minimize the arm mass.",
-        make, value, base,
+        make, value, base, rivals=rivals,
     )  # fmt: skip
 
 
@@ -269,6 +283,12 @@ def _wing(goal_name: str) -> None:
                 return area, 6, 20.0
         return 3.0, 6, 20.0
 
+    def rivals(args):
+        for area in (0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1.0, 1.3, 1.7, 2.2, 3.0):
+            for ratio in (6, 9, 13, 20):
+                for speed in range(6, 30, 2):
+                    yield area, ratio, speed
+
     aim = "the flight time" if goal_name == "endurance" else "the range (speed times flight time)"
     tasks.add(
         f"wing_{goal_name}", "size(payload, energy, rho, stall)",
@@ -278,7 +298,7 @@ def _wing(goal_name: str) -> None:
         "C = 2*W/(rho*V**2*S) may not exceed 1.1. Drag is 0.5*rho*V**2*S*(0.03 + C**2/(pi*0.8*A)), power "
         "is drag*V/0.55 + 6 watts, and flight time is 0.8*energy/power hours with `energy` in Wh. Return "
         f"(S, A, V). Maximize {aim}.",
-        make, value, base, goal="max",
+        make, value, base, goal="max", rivals=rivals,
     )  # fmt: skip
 
 
@@ -332,6 +352,7 @@ tasks.add(
     "the sum of power times leg time.",
     _legs_make, _legs_energy,
     lambda args: [max(1.0, sum(d for d, _ in args[4]) / args[5])] * len(args[4]),
+    rivals=lambda args: [[v / 2] * len(args[4]) for v in range(2, 37)],
 )  # fmt: skip
 
 
@@ -372,6 +393,17 @@ def _control(rule: str) -> None:
     def base(args):
         return (2.0, 0.2, 3.0) if integral else (2.0, 3.0)
 
+    def rivals(args):
+        if not integral:
+            for i in range(16):
+                for j in range(16):
+                    yield 5 * 1.36**i, 2 * 1.4**j
+            return
+        for kp in (5, 15, 30, 60, 120, 250):
+            for kd in (3, 8, 14, 25, 50, 120):
+                for ki in (0, 5, 20, 80):
+                    yield kp, ki, kd
+
     names = "(kp, ki, kd)" if integral else "(kp, kd)"
     term = " + ki*I" if integral else ""
     tasks.add(
@@ -381,7 +413,7 @@ def _control(rule: str) -> None:
         f"c = clamp(kp*e{term} - kd*v, -top, top); u += (c - u)*h/lag; v += (u + d)/inertia*h, where d is "
         "`gust` from step 300 on and 0 before; x += v*h; cost += (abs(e) + 4*max(0, x - 1))*h. The run "
         f"fails if abs(x) exceeds 50. Return the gains {names}, each from 0 to 500. Minimize the cost.",
-        make, value, base,
+        make, value, base, rivals=rivals,
     )  # fmt: skip
 
 
@@ -523,6 +555,15 @@ def _relay_make(r):
     return ground, r.randint(2, 6), r.randint(60, 120), r.randint(500, 1000)
 
 
+def _relay_greedy(args):
+    ground, count, height, reach = args
+    flat, left, spots = math.sqrt(reach**2 - height**2), set(ground), []
+    for _ in range(count):
+        spots.append(max(ground, key=lambda s: sum(math.dist(p, s) <= flat for p in left)))
+        left = {p for p in left if math.dist(p, spots[-1]) > flat}
+    yield spots
+
+
 tasks.add(
     "relay_positions", "place(ground, count, height, reach)",
     "Hover `count` communication relay drones at `height` metres over people on the ground at the (x, y) "
@@ -530,6 +571,7 @@ tasks.add(
     "included, is at most `reach`. Return a list of `count` tuples (x, y). Maximize how many ground "
     "points are served by at least one drone.",
     _relay_make, _relay_value, lambda args: [args[0][i] for i in range(args[1])], goal="max",
+    rivals=_relay_greedy,
 )  # fmt: skip
 
 
@@ -553,4 +595,5 @@ tasks.add(
     "(n*(width*c + height*s) + (n - 1)*g)/speed + (n - 1)*turn. Return (a, g). Minimize the time.",
     lambda r: (r.randint(100, 1500), r.randint(100, 1500), r.randint(15, 60), r.randint(5, 15), r.randint(3, 12)),
     _survey_value, lambda args: (0.3, args[2] * 0.8),
+    rivals=lambda args: [(0.0, args[2]), (math.pi / 2, args[2])],
 )  # fmt: skip

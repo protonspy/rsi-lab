@@ -49,7 +49,8 @@ class Problem:
 
     A call test holds args and output as JSON values, or both as Python literals in strings when the
     types matter (tuples, sets, integer keys). A score test holds args and the objective `reference`
-    reached by a simple method; `checker` names the judge in rsilab.judges.
+    reached by simple methods; `checker` names the judge in rsilab.judges. `cpu_seconds` is per case
+    for score and per run for the other kinds.
     """
 
     id: str
@@ -176,6 +177,8 @@ def _run_score(problem: Problem, code: str) -> Verdict:
         if objective is None or not math.isfinite(objective):
             return Verdict(False, index, index + 1, "invalid")
         total += judges.quality(objective, test["reference"], problem.meta["goal"])
+    if status != "ok":
+        return Verdict(False, len(problem.tests), len(problem.tests), status)
     value = total / len(problem.tests)
     return Verdict(value > 1 + 1e-9, len(problem.tests), len(problem.tests), "ok", value)
 
@@ -185,7 +188,9 @@ def _call_all(problem: Problem, code: str, tests: list[dict]) -> tuple[list[str]
     mark = secrets.token_hex(16)
     query = json.dumps({"fn": problem.fn, "calls": [t["args"] for t in tests], "mark": mark})
     files = {"main.py": CALL_DRIVER, "solution.py": PRELUDE + code}
-    result = sandbox.run(["python3", "/box/main.py"], files, query, problem.cpu_seconds)
+    # Graded tasks promise a time per case, so public and hidden runs of any length agree.
+    seconds = problem.cpu_seconds * (len(tests) if problem.kind == "score" else 1)
+    result = sandbox.run(["python3", "/box/main.py"], files, query, seconds)
     return [part.split("\n")[0] for part in result.stdout.split(mark)[1:]], result.status
 
 

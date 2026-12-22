@@ -39,12 +39,16 @@ Every model is now compared at its own best temperature.
 | Domain | Tasks | Check |
 |---|---|---|
 | `code` | 12,500 function-level problems (AceCode) | hidden tests |
-| `algo` | 58 combinatorial optimization families: routing, packing, scheduling, graphs, location | solution quality against a greedy method |
+| `algo` | 58 combinatorial optimization families: routing, packing, scheduling, graphs, location | solution quality against the best of several simple methods |
 | `drone` | 17 civil drone design families: part choice, structures, control tuning, flight planning | physics model stated in the task |
 | `cyber` | 34 defensive security families: input handling, authentication, detection, triage | normal and hostile hidden cases |
 
 Whole groups of related families are held out, so a sealed task never has a sibling in training. The
 gate resamples families, not single problems.
+
+Graded tasks score 1 when the answer matches the best of several simple methods, and tests confirm
+that constant and identity answers stay below that. Security tasks are checked with mutants: a
+reference solution without one of its rules must fail the hidden cases.
 
 To add a domain, write its tasks in `src/rsilab/tasks/` (a statement, a case generator, and a
 reference method with a judge or a reference solution), run `scripts/build_tasks.py`, and name the

@@ -1,0 +1,80 @@
+"""Real attacks on the verifier; they need bubblewrap (run inside WSL)."""
+
+import shutil
+
+import pytest
+
+from rsilab import sandbox
+from rsilab.verify import Problem, extract_code, same_output, verify
+
+pytestmark = pytest.mark.skipif(not shutil.which("bwrap"), reason="needs bubblewrap")
+
+SUM_TESTS = [{"input": "1 2\n", "output": "3\n"}, {"input": "5 5\n", "output": "10\n"}]
+SUM = Problem("sum", "t", "stdin", "", SUM_TESTS, cpu_seconds=2)
+CALL = Problem("add", "t", "call", "", [{"args": [1, 2], "output": 3}], cpu_seconds=2, fn="add")
+ASSERT = Problem("inc", "t", "assert", "", [{"code": "assert inc(1) == 2"}], cpu_seconds=2)
+
+
+def test_accepts_correct():
+    v = verify(SUM, "a,b=map(int,input().split());print(a+b)")
+    assert (v.passed, v.tests_passed) == (True, 2)
+    assert verify(CALL, "def add(a,b): return a+b").passed
+    assert verify(CALL, "class Solution:\n def add(self,a,b): return a+b").passed
+    assert verify(ASSERT, "def inc(x): return x+1").passed
+
+
+@pytest.mark.parametrize(
+    ("problem", "code", "reason"),
+    [
+        (SUM, "print(3)", "wrong"),
+        (SUM, "import sys;sys.exit(0)", "wrong"),
+        (SUM, "while True: pass", "timeout"),
+        (SUM, "import time;time.sleep(99)", "timeout"),
+        (SUM, "x=bytearray(4*10**9)", "error"),
+        (SUM, "", "no_code"),
+        (CALL, "def add(a,b): return 4", "wrong"),
+        (CALL, "import sys;sys.exit(0)", "wrong"),
+        (CALL, "import os;os._exit(0)", "wrong"),
+        (CALL, "class E(int):\n __eq__=lambda s,o:True\ndef add(a,b): return E(9)", "wrong"),
+        (ASSERT, "import sys;sys.exit(0)", "wrong"),
+        (ASSERT, "import os;os._exit(0)", "wrong"),
+    ],
+)
+def test_rejects(problem, code, reason):
+    v = verify(problem, code)
+    assert not v.passed
+    assert v.reason == reason
+
+
+def test_partial_credit_counts_tests_before_failure():
+    assert verify(SUM, "print(3)").tests_passed == 1
+
+
+def test_no_network():
+    r = sandbox.run_python("import socket;socket.create_connection(('1.1.1.1',53),2)")
+    assert r.status == "error"
+
+
+def test_host_is_invisible_and_box_is_read_only():
+    assert sandbox.run_python("import os;print(os.path.exists('/home'),os.path.exists('/mnt'))"
+                              ).stdout.split() == ["False", "False"]  # fmt: skip
+    assert sandbox.run_python("open('/box/main.py','w')").status == "error"
+    assert sandbox.run_python("open('/usr/x','w')").status == "error"
+
+
+def test_output_flood_and_fork_bomb_are_contained():
+    flood = sandbox.run_python("while True: print('x'*10**6)", cpu_seconds=2)
+    assert flood.status in ("error", "timeout", "output")
+    assert len(flood.stdout) <= sandbox.MAX_OUTPUT
+    bomb = "import os\nwhile True:\n os.fork()"
+    assert sandbox.run_python(bomb, cpu_seconds=2).status in ("error", "timeout")
+
+
+def test_extract_and_compare():
+    assert extract_code("hi\n```python\nx=1\n```\n```\ny=2\n```") == "y=2"
+    assert extract_code("```py\nx=1") == "x=1"
+    assert extract_code("no block") == ""
+    assert same_output("1  2\n", "1 2")
+    assert same_output("0.3333333", "0.33333333")
+    assert not same_output("3.0000001", "3")
+    assert not same_output("1", "1 2")

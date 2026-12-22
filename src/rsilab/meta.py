@@ -58,7 +58,7 @@ def trial(recipe: dict, seed: int, args: Namespace, run: Callable) -> Path:
     settings = Namespace(
         **recipe, name=f"{args.name}/{label(recipe)}_s{seed}", seed=seed, per_round=per_round,
         arm="tests", domain=args.domain, model=args.model, skip=0, batch=args.batch,
-        extra_data=args.extra_data,
+        extra_data=args.extra_data, start_adapter=args.start_adapter,
     )  # fmt: skip
     adapter = loop.run_loop(settings, run)
     folder = loop.RUNS / settings.name / "sweep"
@@ -116,5 +116,6 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--model", default=loop.MODEL)
     parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--start-adapter", type=Path)
     parser.add_argument("--extra-data", nargs="*", default=[])
     print(json.dumps(run_meta(parser.parse_args())))

@@ -95,7 +95,7 @@ def run_loop(args: argparse.Namespace, run: Call = call) -> Path:
     if config.exists() and json.loads(config.read_text()) != settings:
         raise SystemExit(f"{config} was written with other settings; use a new --name")
     config.write_text(json.dumps(settings, indent=2))
-    adapter: Path | None = None
+    adapter: Path | None = args.start_adapter
     parts: list[Path] = [Path(p) for p in args.extra_data]
     for number in range(1, args.rounds + 1):
         folder = root / f"round{number}"
@@ -166,6 +166,7 @@ def parse() -> argparse.Namespace:
     parser.add_argument("--batch", type=int, default=4, help="per step; 16 per update in total")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--generations", type=int, default=1, help="above 1: evolutionary search")
+    parser.add_argument("--start-adapter", type=Path, help="samples round 1 instead of the base")
     parser.add_argument("--extra-data", nargs="*", default=[], help="more SFT files, every round")
     parser.add_argument("--chain", action="store_true", help="keep training the last adapter")
     parser.add_argument("--frozen-generator", action="store_true", help="always sample the base")

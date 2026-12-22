@@ -34,7 +34,7 @@ written down before the run. Only what beats its control enters the workflow.
 |---|---|
 | `sandbox.py` | Runs untrusted code in bubblewrap: no network, no view of the host, bounded CPU, memory and output |
 | `verify.py` | Judges solutions by stdin/stdout, function call or test program, with testlib checkers |
-| `data.py` | Converts HumanEval+, MBPP+, LiveCodeBench and CodeContests+ to one format |
+| `data.py` | Converts HumanEval+, MBPP+, LiveCodeBench, CodeContests+ and AceCode to one format |
 | `generate.py` | Batch sampling with vLLM, in its own process |
 | `select.py` | Builds training data from verified samples, plus the random and compile-only control arms |
 | `evaluate.py` | Scores samples and reports pass@1 and pass@n |
@@ -105,4 +105,4 @@ bash scripts/lab.sh pytest
 
 The code is MIT. Models and datasets keep their own terms: Qwen2.5-Coder 0.5B, 1.5B and 7B are
 Apache-2.0, while the 3B is released under a non-commercial research licence. CodeContests+ is
-CC BY 4.0.
+CC BY 4.0 and AceCode-87K is MIT.

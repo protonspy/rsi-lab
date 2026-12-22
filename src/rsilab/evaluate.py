@@ -19,7 +19,7 @@ def load_problems(path: Path) -> list[Problem]:
         return [Problem(**json.loads(line)) for line in f]
 
 
-def score(problems: list[Problem], samples: Path, workers: int = 14) -> list[dict]:
+def score(problems: list[Problem], samples: Path, workers: int = 10) -> list[dict]:
     """One row per problem with a verdict per sample. Every sampled problem stays in the result."""
     by_id = {p.id: p for p in problems}
     with open(samples, encoding="utf-8") as f:
@@ -51,7 +51,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--problems", type=Path, required=True)
     parser.add_argument("--samples", type=Path, required=True)
-    parser.add_argument("--workers", type=int, default=14)
+    parser.add_argument("--workers", type=int, default=10)
     args = parser.parse_args()
     start = time.monotonic()
     rows = score(load_problems(args.problems), args.samples, args.workers)

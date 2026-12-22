@@ -4,6 +4,7 @@ Exception: "assert" problems (HumanEval+, MBPP+) carry the expected value inside
 are regression alarms only and must never become a reward.
 """
 
+import ast
 import hashlib
 import json
 import math
@@ -20,15 +21,16 @@ CHECKER_CACHE = Path.home() / "data" / "checkers"
 TESTLIB = Path.home() / "data" / "testlib.h"
 
 CALL_DRIVER = """
-import json as _j, sys as _s
+import ast as _a, json as _j, sys as _s
 _raw = _s.stdin.read()
 _s.stdin = open("/dev/null")
 _ns = {"__name__": "solution"}
 exec(compile(open("/box/solution.py", encoding="utf-8").read(), "solution.py", "exec"), _ns)
 _q = _j.loads(_raw)
 _f = getattr(_ns["Solution"](), _q["fn"]) if "Solution" in _ns else _ns[_q["fn"]]
-_r = _f(*_q["args"])
-_s.stdout.write("\\n" + _q["mark"] + _j.dumps(_r))
+_lit = isinstance(_q["args"], str)
+_r = _f(*(_a.literal_eval(_q["args"]) if _lit else _q["args"]))
+_s.stdout.write("\\n" + _q["mark"] + (repr(_r) if _lit else _j.dumps(_r)))
 """
 
 PRELUDE = (
@@ -41,7 +43,11 @@ PRELUDE = (
 
 @dataclass
 class Problem:
-    """kind: stdin, call (function with JSON arguments) or assert (test program)."""
+    """kind: stdin, call (function call) or assert (test program).
+
+    A call test holds args and output as JSON values, or both as Python literals in strings when the
+    types matter (tuples, sets, integer keys).
+    """
 
     id: str
     source: str
@@ -135,8 +141,8 @@ def _run_test(problem: Problem, code: str, test: dict) -> tuple[bool, str]:
         result = sandbox.run(["python3", "/box/main.py"], files, query, cpu)
         _, found, payload = result.stdout.rpartition(mark)
         try:
-            ok = result.status == "ok" and bool(found) and _same_json(json.loads(payload), test)
-        except json.JSONDecodeError:
+            ok = result.status == "ok" and bool(found) and _same_result(payload, test)
+        except (ValueError, SyntaxError, RecursionError, MemoryError, TypeError):
             ok = False
     elif problem.kind == "assert":
         mark = secrets.token_hex(16)
@@ -150,8 +156,11 @@ def _run_test(problem: Problem, code: str, test: dict) -> tuple[bool, str]:
     return False, "wrong" if result.status == "ok" else result.status
 
 
-def _same_json(got: object, test: dict) -> bool:
-    want = test["output"]
+def _same_result(payload: str, test: dict) -> bool:
+    if isinstance(test["args"], str):
+        got, want = ast.literal_eval(payload.strip()[:1_000_000]), ast.literal_eval(test["output"])
+    else:
+        got, want = json.loads(payload), test["output"]
     if isinstance(got, float) and isinstance(want, int | float):
         return math.isclose(got, want, rel_tol=1e-6, abs_tol=1e-6)
     return got == want
@@ -170,6 +179,6 @@ def verify(problem: Problem, code: str) -> Verdict:
     return Verdict(True, len(problem.tests), len(problem.tests), "ok")
 
 
-def verify_many(jobs: list[tuple[Problem, str]], workers: int = 14) -> list[Verdict]:
+def verify_many(jobs: list[tuple[Problem, str]], workers: int = 10) -> list[Verdict]:
     with ThreadPoolExecutor(workers) as pool:
         return list(pool.map(lambda job: verify(*job), jobs, chunksize=1))

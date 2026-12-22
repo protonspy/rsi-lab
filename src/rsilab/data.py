@@ -1,20 +1,22 @@
 """Converts public datasets to one JSONL format (see verify.Problem).
 
-python -m rsilab.data humaneval|mbpp|lcb|codecontests [--shards N]
+python -m rsilab.data humaneval|mbpp|lcb|codecontests|acecode [--shards N]
 """
 
 import argparse
+import ast
 import base64
 import json
 import pickle
 import zlib
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from huggingface_hub import hf_hub_download
+from huggingface_hub import hf_hub_download, list_repo_files
 
-from rsilab.verify import Problem
+from rsilab.verify import Problem, compile_checker
 
 DATA = Path.home() / "data"
 LCB_AFTER = "2024-09-30"
@@ -96,7 +98,17 @@ def lcb() -> Iterator[Problem]:
                 )  # fmt: skip
 
 
-def codecontests(shards: int, minimum_rate: float = 0.9) -> Iterator[Problem]:
+def codecontests(shards: int) -> Iterator[Problem]:
+    """Trusted CodeContests+ problems whose checker also compiles here."""
+    with ThreadPoolExecutor(8) as pool:
+        problems = list(_trusted_codecontests(shards))
+        works = pool.map(lambda p: not p.checker or compile_checker(p.checker), problems)
+        kept = [p for p, ok in zip(problems, works, strict=True) if ok]
+    print(f"dropped, checker does not compile: {len(problems) - len(kept)}", flush=True)
+    yield from kept
+
+
+def _trusted_codecontests(shards: int, minimum_rate: float = 0.9) -> Iterator[Problem]:
     """CodeContests+ 1x, only problems whose tests accept right and reject wrong code."""
     columns = ["id", "source", "title", "description", "time_limit", "checker", "test_cases",
                "true_positive_rate", "true_negative_rate"]  # fmt: skip
@@ -128,13 +140,61 @@ def codecontests(shards: int, minimum_rate: float = 0.9) -> Iterator[Problem]:
         print(f"shard {shard}: {dict(dropped)}", flush=True)
 
 
+def split_assert(line: str) -> tuple[str, str, str] | None:
+    """`assert f(1, [2]) == 3` becomes ("f", "(1, [2])", "3"); None when it is not that simple."""
+    try:
+        node = ast.parse(line.strip()).body[0].test
+        if not (isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.Eq)):
+            return None
+        call, (want,) = node.left, node.comparators
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)) or call.keywords:
+            return None
+        args = tuple(ast.literal_eval(a) for a in call.args)
+        return call.func.id, repr(args), repr(ast.literal_eval(want))
+    except (SyntaxError, ValueError, AttributeError, IndexError, TypeError, RecursionError):
+        return None
+
+
+def acecode(limit: int) -> Iterator[Problem]:
+    """Easier function-level problems with model-written tests that some solution fully passes."""
+    dropped, kept = Counter(), 0
+    for name in sorted(list_repo_files("TIGER-Lab/AceCode-87K", repo_type="dataset")):
+        if not name.endswith(".parquet"):
+            continue
+        for batch in _parquet("TIGER-Lab/AceCode-87K", name).iter_batches(500):
+            for row in batch.to_pylist():
+                tests = [split_assert(t) for t in row["test_cases"]]
+                rates = [i["pass_rate"] for i in row["inferences"]]
+                if len(tests) < 5 or None in tests or len({t[0] for t in tests}) != 1:
+                    dropped["tests not simple calls"] += 1
+                elif len({t[2] for t in tests}) < 2:
+                    dropped["one constant answer"] += 1
+                elif max(rates, default=0) < 1:
+                    dropped["never fully solved"] += 1
+                else:
+                    kept += 1
+                    fn = tests[0][0]
+                    yield Problem(
+                        f"ace/{row['id']}", f"acecode/{row['source']}", "call",
+                        f"{row['question']}\n\nName the function `{fn}`.",
+                        [{"args": t[1], "output": t[2]} for t in tests], 4, fn=fn,
+                    )  # fmt: skip
+                    if kept == limit:
+                        print(dict(dropped), flush=True)
+                        return
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("name", choices=["humaneval", "mbpp", "lcb", "codecontests"])
+    parser.add_argument("name", choices=["humaneval", "mbpp", "lcb", "codecontests", "acecode"])
+    parser.add_argument("--limit", type=int, default=3000)
     parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
     maker = {"humaneval": humaneval, "mbpp": mbpp, "lcb": lcb}.get(args.name)
-    problems = maker() if maker else codecontests(args.shards)
+    if maker:
+        problems = maker()
+    else:
+        problems = acecode(args.limit) if args.name == "acecode" else codecontests(args.shards)
     DATA.mkdir(exist_ok=True)
     target, count = DATA / f"{args.name}.jsonl", 0
     with open(target, "w", encoding="utf-8") as f:

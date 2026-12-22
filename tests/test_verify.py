@@ -5,6 +5,7 @@ import shutil
 import pytest
 
 from rsilab import sandbox
+from rsilab.data import split_assert
 from rsilab.verify import Problem, extract_code, same_output, verify
 
 pytestmark = pytest.mark.skipif(not shutil.which("bwrap"), reason="needs bubblewrap")
@@ -44,6 +45,27 @@ def test_rejects(problem, code, reason):
     v = verify(problem, code)
     assert not v.passed
     assert v.reason == reason
+
+
+def literal(line, code):
+    fn, args, output = split_assert(line)
+    problem = Problem("x", "t", "call", "", [{"args": args, "output": output}], 2, fn=fn)
+    return verify(problem, code).passed
+
+
+def test_literal_calls_keep_python_types():
+    line = "assert f((1, 2), {3: 'a'}) == {(1, 2): 'a'}"
+    assert literal(line, "def f(t, d): return {t: d[3]}")
+    assert not literal(line, "def f(t, d): return {t: 'b'}")
+    assert literal("assert g() == set()", "def g(): return set()")
+    assert not literal("assert g() == (1, 2)", "def g(): return [1, 2]")
+    assert not literal("assert g() == 3", "import os\ndef g(): os._exit(0)")
+    assert not literal("assert g() == 3", "def g(): return object()")
+
+
+def test_split_assert_refuses_what_it_cannot_separate():
+    for line in ("assert f(x) == 1", "assert f(1)", "assert f(1) > 2", "x = 1", "assert ("):
+        assert split_assert(line) is None
 
 
 def test_partial_credit_counts_tests_before_failure():
